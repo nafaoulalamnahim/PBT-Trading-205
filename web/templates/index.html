@@ -1,0 +1,699 @@
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PBT205 Prototypes</title>
+  <script>
+    // load the saved dark/light theme
+    try { const t = localStorage.getItem("pbt205-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+
+<body data-user="{{ current_user.username if current_user else '' }}">
+  <!-- Icons -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-overview" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="9" rx="1.5" />
+      <rect x="14" y="3" width="7" height="5" rx="1.5" />
+      <rect x="14" y="12" width="7" height="9" rx="1.5" />
+      <rect x="3" y="16" width="7" height="5" rx="1.5" />
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+      <path d="M8.5 10.5h7M8.5 14h4.5" />
+    </symbol>
+    <symbol id="i-trading" viewBox="0 0 24 24">
+      <path d="M3 20h18" />
+      <path d="M6 16V9M6 9V6" />
+      <rect x="4.5" y="9" width="3" height="5" rx=".5" />
+      <path d="M12 14V4" />
+      <rect x="10.5" y="6" width="3" height="6" rx=".5" />
+      <path d="M18 17v-8" />
+      <rect x="16.5" y="10" width="3" height="5" rx=".5" />
+    </symbol>
+    <symbol id="i-tracing" viewBox="0 0 24 24">
+      <circle cx="7" cy="8" r="3" />
+      <circle cx="17" cy="16" r="3" />
+      <path d="M9.5 10l5 4" />
+      <path d="M3 21v-1a4 4 0 0 1 4-4h1M21 3v1a4 4 0 0 1-4 4h-1" />
+    </symbol>
+    <symbol id="i-records" viewBox="0 0 24 24">
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+      <path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+      <path d="M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    </symbol>
+    <symbol id="i-docs" viewBox="0 0 24 24">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5M9 13h6M9 17h4" />
+    </symbol>
+    <symbol id="i-broker" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="6" rx="1.5" />
+      <rect x="3" y="14" width="18" height="6" rx="1.5" />
+      <path d="M7 7h.01M7 17h.01" />
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24">
+      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4" />
+    </symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24">
+      <path d="M3 12h4l3-8 4 16 3-8h4" />
+    </symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24">
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" />
+    </symbol>
+    <symbol id="i-team" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1" />
+      <circle cx="17" cy="9" r="2.5" />
+      <path d="M16 14h1a4 4 0 0 1 4 4v1" />
+    </symbol>
+    <symbol id="i-link" viewBox="0 0 24 24">
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24">
+      <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" />
+    </symbol>
+    <symbol id="i-id" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="11" r="2" />
+      <path d="M6 16a3 3 0 0 1 6 0M14 10h4M14 13h3" />
+    </symbol>
+    <symbol id="i-external" viewBox="0 0 24 24">
+      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </symbol>
+  </svg>
+
+  <div class="shell">
+    <!-- Sidebar -->
+    <nav class="rail" aria-label="Main">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" />
+          <circle cx="16" cy="16" r="4" />
+          <circle cx="8" cy="9" r="2.4" />
+          <circle cx="24" cy="9" r="2.4" />
+          <circle cx="16" cy="25" r="2.4" />
+          <path d="M16 16 8 9M16 16l8-7M16 16v9" />
+        </svg>
+        <div><strong>PBT205 Prototypes</strong><span>Chat · Trading · Tracing</span></div>
+      </div>
+
+      <p class="rail-label">Prototypes</p>
+      <a href="#/chat" data-view="chat" class="nav-link ex-chat"><svg class="ico">
+          <use href="#i-chat" />
+        </svg>Chat<span class="nav-tag">1</span></a>
+      <a href="#/trading" data-view="trading" class="nav-link ex-trading"><svg class="ico">
+          <use href="#i-trading" />
+        </svg>Trading<span class="nav-tag">2</span></a>
+      <a href="#/tracing" data-view="tracing" class="nav-link ex-tracing"><svg class="ico">
+          <use href="#i-tracing" />
+        </svg>Contact tracing<span class="nav-tag">3</span></a>
+
+      <p class="rail-label">More</p>
+      <a href="#/overview" data-view="overview" class="nav-link"><svg class="ico">
+          <use href="#i-overview" />
+        </svg>System map</a>
+      <a href="#/records" data-view="records" class="nav-link ex-records"><svg class="ico">
+          <use href="#i-records" />
+        </svg>Records<span class="nav-tag count" id="navRecordCount"></span></a>
+      <a href="#/team" data-view="team" class="nav-link ex-team"><svg class="ico">
+          <use href="#i-team" />
+        </svg>Team</a>
+
+      <div class="rail-spacer"></div>
+      <a href="/api/docs" target="_blank" rel="noopener" class="nav-link small"><svg class="ico">
+          <use href="#i-docs" />
+        </svg>REST API docs<svg class="ico ext">
+          <use href="#i-external" />
+        </svg></a>
+      <a href="http://localhost:15672" target="_blank" rel="noopener" class="nav-link small"><svg class="ico">
+          <use href="#i-broker" />
+        </svg>RabbitMQ management<svg class="ico ext">
+          <use href="#i-external" />
+        </svg></a>
+      <div class="rail-foot">
+        <div class="broker" id="brokerStatus" role="status"><span class="led"></span><span>Connecting…</span></div>
+      </div>
+      {% if current_user %}
+      <div class="account" id="account">
+        <span class="avatar" id="accountAvatar" aria-hidden="true">{{ current_user.username[0]|upper }}</span>
+        <div class="account-name"><strong id="accountName">{{ current_user.username }}</strong><span>Signed in</span>
+        </div>
+        <form method="post" action="{{ url_for('auth.logout_submit') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="signout" type="submit" title="Sign out" aria-label="Sign out" id="signOut"><svg class="ico">
+              <use href="#i-logout" />
+            </svg></button>
+        </form>
+      </div>
+      {% endif %}
+    </nav>
+
+    <main>
+      <header class="topbar">
+        <div class="crumbs">
+          <h1 id="viewTitle">Chat</h1>
+          <p class="view-sub" id="viewSub"></p>
+        </div>
+        <div class="top-actions">
+          <span class="pill" id="dbPill" title="Database"><svg class="ico">
+              <use href="#i-records" />
+            </svg><span>Database…</span></span>
+          <button class="icon-btn" id="themeToggle" type="button" title="Switch theme"
+            aria-label="Switch between dark and light theme"><svg class="ico">
+              <use href="#i-sun" />
+            </svg></button>
+        </div>
+      </header>
+
+      <!-- System map -->
+      <section class="view" id="view-overview" hidden>
+        <div class="kpis">
+          <div class="kpi">
+            <span class="kpi-label">Messages this session</span>
+            <span class="kpi-value" id="kpiMessages">–</span>
+            <span class="kpi-foot" id="kpiSplit">chat · trading · tracing</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Throughput</span>
+            <span class="kpi-value" id="kpiRate">–</span>
+            <span class="kpi-foot">messages per second, last 10 s</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Stored in database</span>
+            <span class="kpi-value" id="kpiStored">–</span>
+            <span class="kpi-foot" id="kpiStoredSplit">messages · orders · trades · contacts</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Database</span>
+            <span class="kpi-value" id="kpiDb">–</span>
+            <span class="kpi-foot mono" id="kpiDbFile">–</span>
+          </div>
+        </div>
+        <div class="overview">
+          <div class="panel map-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Live system map</h2>
+                <p class="hint">Every message passes through RabbitMQ. Each pulse is a real message.</p>
+              </div>
+            </div>
+            <svg id="topology" viewBox="0 0 760 440" role="img"
+              aria-label="Message flow between RabbitMQ and the three exchanges"></svg>
+          </div>
+          <div class="panel inspector">
+            <div class="panel-head row">
+              <div>
+                <h2>Message inspector</h2>
+                <p class="hint">Click a row to see the raw JSON.</p>
+              </div>
+              <div class="segmented" id="inspectorFilter" role="group" aria-label="Filter by exchange">
+                <button data-ex="" class="on">All</button>
+                <button data-ex="chat" class="ex-chat">Chat</button>
+                <button data-ex="trading" class="ex-trading">Trading</button>
+                <button data-ex="tracing" class="ex-tracing">Tracing</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="msgs">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Exchange</th>
+                    <th>Routing key</th>
+                    <th>Message</th>
+                  </tr>
+                </thead>
+                <tbody id="inspectorRows"></tbody>
+              </table>
+              <p class="empty" id="inspectorEmpty">No messages yet. Open Chat, Trading or Contact tracing to create
+                some, or run a command-line program.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Task 1: Chat -->
+      <section class="view" id="view-chat" hidden>
+        <p class="brief-note ex-chat"><span class="brief-label">Brief</span><span class="brief-text">Several users log
+            in, <b>choose a room</b> and chat. Terminal users running <code>chat.py</code> in the same room see the
+            same messages.</span><span class="brief-topics">exchange <code>chat</code> · key
+            <code>room.&lt;name&gt;</code></span></p>
+        <div class="chat-layout">
+          <aside class="panel rooms">
+            <div class="panel-head">
+              <h2>Rooms</h2>
+            </div>
+            <ul id="roomList" class="room-list"></ul>
+            <form id="newRoomForm" class="inline-form">
+              <label for="newRoom" class="sr-only">New room name</label>
+              <input id="newRoom" placeholder="New group, e.g. team5" maxlength="32" autocomplete="off">
+              <button class="btn" type="submit">Create</button>
+            </form>
+          </aside>
+
+          <div class="panel conversation">
+            <div class="panel-head row">
+              <h2 id="roomTitle">#general</h2>
+              <div class="conv-actions">
+                <span class="me" id="meLabel"></span>
+                <button class="btn" type="button" id="inviteBtn"><svg class="ico">
+                    <use href="#i-link" />
+                  </svg>Invite</button>
+              </div>
+            </div>
+            <div class="message-wrap">
+              <div id="messageList" class="message-list" aria-live="polite"></div>
+              <button type="button" id="jumpLatest" class="jump-latest" hidden>New messages ↓</button>
+            </div>
+            <div class="typing" id="typingLine"></div>
+            <form id="composer" class="composer">
+              <label for="composerInput" class="sr-only">Message</label>
+              <input id="composerInput" maxlength="1000" autocomplete="off" placeholder="Write a message">
+              <button class="btn primary" type="submit">Send</button>
+            </form>
+          </div>
+
+          <aside class="panel members">
+            <div class="panel-head">
+              <h2 id="membersTitle">Members</h2>
+              <p class="hint" id="membersSub"></p>
+            </div>
+            <ul id="memberList" class="member-list"></ul>
+            <form id="addMember" class="add-chat-user" hidden>
+              <h3>Add a member</h3>
+              <div class="inline-form">
+                <label for="memberName" class="sr-only">Username of the person to add</label>
+                <input id="memberName" list="userSuggestions" placeholder="Their username" maxlength="32"
+                  autocomplete="off">
+                <button class="btn primary" type="submit">Add</button>
+              </div>
+              <datalist id="userSuggestions"></datalist>
+              <p class="form-msg" id="memberMsg" role="status"></p>
+              <p class="hint">They need an account first. No account yet? Click <b>Invite</b> and send them the link –
+                they're added when they sign up.</p>
+            </form>
+            <div id="publicNote" class="public-note" hidden>
+              <p><b>#<span id="publicRoomName">general</span> is open to everyone</b> with an account.</p>
+              <p class="hint">To chat with just your group, create a <b>group room</b> (bottom of the Rooms list) and
+                add your members.</p>
+            </div>
+          </aside>
+        </div>
+
+        <dialog id="profileDialog" class="profile-dialog">
+          <form method="dialog">
+            <div class="profile-head">
+              <span id="profileAvatar" class="avatar profile-avatar"></span>
+              <div>
+                <h2 id="profileName">name</h2>
+                <p class="profile-status" id="profileStatus"></p>
+              </div>
+            </div>
+            <dl class="profile-facts" id="profileFacts"></dl>
+            <div id="profileTeam" class="profile-team"></div>
+            <button class="btn" value="close" type="submit">Close</button>
+          </form>
+        </dialog>
+
+        <dialog id="inviteDialog" class="invite-dialog">
+          <form method="dialog">
+            <div class="dialog-icon ex-chat"><svg class="ico">
+                <use href="#i-link" />
+              </svg></div>
+            <h2 id="inviteTitle">Invite people to #general</h2>
+            <p class="hint">Send this link to your group. They open it, sign in or create an account, and land
+              straight in this room – any time while the console is running.</p>
+            <label for="inviteLink">Invite link</label>
+            <div class="inline-form">
+              <input id="inviteLink" readonly>
+              <button class="btn primary" type="button" id="inviteCopy">Copy</button>
+            </div>
+            <div id="inviteOther" class="invite-other"></div>
+            <p class="invite-note" id="inviteNote"></p>
+            <button class="btn" value="close" type="submit">Done</button>
+          </form>
+        </dialog>
+
+        <dialog id="loginDialog">
+          <form method="dialog" id="loginForm">
+            <div class="dialog-icon ex-chat"><svg class="ico">
+                <use href="#i-chat" />
+              </svg></div>
+            <h2>Join the chat</h2>
+            {% if current_user %}
+            <p class="hint">You chat as your account name. To chat as someone else, sign in with another account in a
+              private window.</p>
+            <label for="loginName">Your name</label>
+            <input id="loginName" maxlength="32" value="{{ current_user.username }}" readonly>
+            {% else %}
+            <p class="hint">Each browser tab can be a different person.</p>
+            <label for="loginName">Your name</label>
+            <input id="loginName" maxlength="32" required pattern="[A-Za-z0-9_\-]{1,32}" autocomplete="off">
+            {% endif %}
+            <label for="loginRoom">Room to join</label>
+            <select id="loginRoom"></select>
+            <label for="loginNewRoom">Or create a new room</label>
+            <input id="loginNewRoom" maxlength="32" placeholder="e.g. project-team" autocomplete="off">
+            <p class="field-error" id="loginError"></p>
+            <button class="btn primary" type="submit">Join</button>
+          </form>
+        </dialog>
+      </section>
+
+      <!-- Task 2: Trading -->
+      <section class="view" id="view-trading" hidden>
+        <p class="brief-note ex-trading"><span class="brief-label">Brief</span><span class="brief-text">Shows the
+            <b>latest price XYZ Corp traded at</b>, for several stocks. Orders placed here are matched by
+            <code>exchange.py</code>, exactly like orders from <code>sendOrder.py</code>.</span><span
+            class="brief-topics"><code>orders.&lt;SYM&gt;</code> → <code>trades.&lt;SYM&gt;</code></span></p>
+        <div class="trading-layout">
+          <aside class="panel watchlist">
+            <div class="panel-head">
+              <h2>Markets</h2>
+            </div>
+            <ul id="watchlist" class="watch-list"></ul>
+            <div class="sim">
+              <button class="btn" id="simToggle" type="button">Start market simulation</button>
+              <p class="hint" id="simStatus">Automated traders place orders so you can watch a live market.</p>
+            </div>
+          </aside>
+
+          <div class="trade-main">
+            <div class="panel quote">
+              <div class="quote-head">
+                <div>
+                  <h2 id="quoteSymbol">XYZ Corp</h2>
+                  <div class="price-line"><span class="price" id="quotePrice">–</span><span class="chg"
+                      id="quoteChange"></span></div>
+                </div>
+                <div class="segmented" id="intervalPick" role="group" aria-label="Candle size">
+                  <button data-i="5" class="on">5 s</button><button data-i="15">15 s</button><button data-i="60">1
+                    min</button>
+                </div>
+              </div>
+              <dl class="stats" id="quoteStats"></dl>
+              <canvas id="priceChart" height="260" aria-label="Price chart"></canvas>
+            </div>
+
+            <div class="panel tabs-panel">
+              <div class="tabs" role="tablist">
+                <button role="tab" class="tab on" data-tab="trades">Recent trades</button>
+                <button role="tab" class="tab" data-tab="portfolios">Trader portfolios</button>
+              </div>
+              <div class="tab-body" id="tab-trades">
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th class="num">Price</th>
+                      <th class="num">Qty</th>
+                      <th>Buyer</th>
+                      <th>Seller</th>
+                      <th>Initiated by</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tradeRows"></tbody>
+                </table>
+              </div>
+              <div class="tab-body" id="tab-portfolios" hidden>
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>Trader</th>
+                      <th>Positions</th>
+                      <th class="num">Realised</th>
+                      <th class="num">Unrealised</th>
+                      <th class="num">Total P/L</th>
+                    </tr>
+                  </thead>
+                  <tbody id="portfolioRows"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <aside class="trade-side">
+            <form class="panel ticket" id="ticket">
+              <div class="panel-head">
+                <h2>Place an order</h2>
+              </div>
+              <div class="side-toggle" role="radiogroup" aria-label="Side">
+                <button type="button" data-side="BUY" class="buy on" role="radio" aria-checked="true">Buy</button>
+                <button type="button" data-side="SELL" class="sell" role="radio" aria-checked="false">Sell</button>
+              </div>
+              <label for="tTrader">Trader</label>{% if current_user %}<input id="tTrader"
+                value="{{ current_user.username }}" readonly title="Orders are placed as your account">{% else
+              %}<input id="tTrader" required maxlength="32" autocomplete="off" placeholder="alice">{% endif %}
+              <label for="tSymbol">Symbol</label><input id="tSymbol" required maxlength="10" value="XYZ"
+                autocomplete="off">
+              <label for="tPrice">Limit price</label><input id="tPrice" type="number" step="0.01" min="0.01" required>
+              <label>Quantity</label><input value="100 shares (fixed)" disabled>
+              <button class="btn primary wide" id="tSubmit" type="submit">Place buy order</button>
+              <p class="form-msg" id="tMsg" role="status"></p>
+            </form>
+            <div class="panel book">
+              <div class="panel-head">
+                <h2>Order book</h2>
+              </div>
+              <div class="book-cols"><span>Price</span><span>Shares</span></div>
+              <div id="bookAsks" class="book-side asks"></div>
+              <div class="spread" id="bookSpread">No orders yet</div>
+              <div id="bookBids" class="book-side bids"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Task 3: Contact tracing -->
+      <section class="view" id="view-tracing" hidden>
+        <p class="brief-note ex-tracing"><span class="brief-label">Brief</span><span class="brief-text">Shows the
+            <b>board</b>, lets you <b>ask who a person met</b>, and supports board sizes from 5 × 5 up to 1000 ×
+            1000.</span><span class="brief-topics"><code>position</code> · <code>query</code> →
+            <code>query-response</code></span></p>
+        <dl class="strip" id="tracingStats"></dl>
+        <div class="tracing-layout">
+          <div class="panel board-panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Board</h2>
+                <p class="hint">Click a person to see who they met. Outlined squares are contacts happening now.</p>
+              </div>
+              <div class="segmented" id="layerPick" role="group" aria-label="Board layers">
+                <button data-layer="trails" class="on">Trails</button>
+                <button data-layer="heat">Heatmap</button>
+              </div>
+            </div>
+            <canvas id="board" aria-label="Contact tracing board"></canvas>
+          </div>
+
+          <aside class="trace-side">
+            <form class="panel" id="queryForm">
+              <div class="panel-head">
+                <h2>Who did they meet?</h2>
+              </div>
+              <div class="inline-form">
+                <label for="qName" class="sr-only">Person</label>
+                <input id="qName" placeholder="Name, e.g. ann" required maxlength="32" autocomplete="off">
+                <button class="btn primary" type="submit">Ask tracker</button>
+              </div>
+              <div id="queryResult" class="query-result"></div>
+            </form>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>People</h2>
+              </div>
+              <form id="addPerson" class="add-person">
+                <label for="pName" class="sr-only">Name</label>
+                <input id="pName" placeholder="Name" required maxlength="32" autocomplete="off">
+                <label for="pSize" class="sr-only">Board size</label>
+                <select id="pSize" title="Board size">
+                  <option value="5">5 × 5</option>
+                  <option value="10" selected>10 × 10</option>
+                  <option value="20">20 × 20</option>
+                  <option value="50">50 × 50</option>
+                  <option value="100">100 × 100</option>
+                  <option value="1000">1000 × 1000</option>
+                </select>
+                <label for="pSpeed" class="sr-only">Speed</label>
+                <select id="pSpeed" title="Speed">
+                  <option value="slow">Slow</option>
+                  <option value="normal" selected>Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+                <button class="btn" type="submit">Add</button>
+              </form>
+              <p class="form-msg" id="pMsg" role="status"></p>
+              <ul id="peopleList" class="people-list"></ul>
+            </div>
+            <div class="panel events">
+              <div class="panel-head">
+                <h2>Contact events</h2>
+                <p class="hint">Newest first</p>
+              </div>
+              <ol id="eventList" class="event-list"></ol>
+            </div>
+          </aside>
+
+          <details class="panel network">
+            <summary>
+              <h2>Contact network</h2><span class="hint">Who has met whom. Thicker lines mean more contacts.</span>
+            </summary>
+            <svg id="graph" viewBox="0 0 520 300" role="img" aria-label="Network of contacts"></svg>
+          </details>
+        </div>
+      </section>
+
+      <!-- Team -->
+      <section class="view" id="view-team" hidden>
+        <div class="team-layout">
+          <div class="panel team-panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Group members</h2>
+                <p class="hint" id="teamCount">Names, student IDs and contact details of everyone in the group.</p>
+              </div>
+            </div>
+            <div id="teamList" class="team-grid"></div>
+            <p class="empty" id="teamEmpty" hidden>No members yet. Add everyone in your group with the form.</p>
+          </div>
+          <form class="panel team-form" id="teamForm" autocomplete="off">
+            <div class="panel-head">
+              <h2 id="teamFormTitle">Add a member</h2>
+            </div>
+            <label for="tmName">Full name</label>
+            <input id="tmName" maxlength="80" required placeholder="e.g. Nafaoul Alam Nahim">
+            <label for="tmId">Student ID</label>
+            <input id="tmId" maxlength="20" placeholder="e.g. A00123456">
+            <label for="tmEmail">Email</label>
+            <input id="tmEmail" type="email" maxlength="120" placeholder="name@student.torrens.edu.au">
+            <label for="tmPhone">Phone (optional)</label>
+            <input id="tmPhone" maxlength="30" placeholder="e.g. 0400 000 000">
+            <label for="tmRole">Role in the project</label>
+            <input id="tmRole" maxlength="80" placeholder="e.g. Trading prototype lead">
+            <label for="tmUser">Chat username (optional)</label>
+            <input id="tmUser" maxlength="32" list="teamUserSuggestions" placeholder="Their account on this console">
+            <datalist id="teamUserSuggestions"></datalist>
+            <p class="form-msg" id="tmMsg" role="status"></p>
+            <div class="team-form-actions">
+              <button class="btn" type="button" id="tmCancel" hidden>Cancel</button>
+              <button class="btn primary" type="submit" id="tmSubmit">Add member</button>
+            </div>
+            <p class="hint">Everyone signed in to this console can see and edit this list. It is stored in the
+              database.</p>
+          </form>
+        </div>
+      </section>
+
+      <!-- Records -->
+      <section class="view" id="view-records" hidden>
+        <div class="kpis" id="recordKpis">
+          <button class="kpi kpi-btn ex-chat" data-kind="messages" type="button">
+            <span class="kpi-label">Chat messages</span><span class="kpi-value" data-count="messages">–</span><span
+              class="kpi-foot">messages, joins and leaves</span>
+          </button>
+          <button class="kpi kpi-btn ex-trading" data-kind="orders" type="button">
+            <span class="kpi-label">Orders</span><span class="kpi-value" data-count="orders">–</span><span
+              class="kpi-foot">every BUY and SELL sent</span>
+          </button>
+          <button class="kpi kpi-btn ex-trading" data-kind="trades" type="button">
+            <span class="kpi-label">Trades</span><span class="kpi-value" data-count="trades">–</span><span
+              class="kpi-foot">matched by the exchange</span>
+          </button>
+          <button class="kpi kpi-btn ex-tracing" data-kind="contacts" type="button">
+            <span class="kpi-label">Contacts</span><span class="kpi-value" data-count="contacts">–</span><span
+              class="kpi-foot">people on the same square</span>
+          </button>
+        </div>
+
+        <div class="panel records-panel">
+          <div class="records-toolbar">
+            <div class="segmented" id="recordTabs" role="tablist" aria-label="Record type">
+              <button data-kind="messages" class="on" role="tab">Messages</button>
+              <button data-kind="orders" role="tab">Orders</button>
+              <button data-kind="trades" role="tab">Trades</button>
+              <button data-kind="contacts" role="tab">Contacts</button>
+            </div>
+            <div class="search">
+              <svg class="ico">
+                <use href="#i-search" />
+              </svg>
+              <label for="recordSearch" class="sr-only">Search records</label>
+              <input id="recordSearch" type="search" placeholder="Search names, rooms, symbols, text…"
+                autocomplete="off" maxlength="64">
+            </div>
+            <div class="toolbar-actions">
+              <a class="btn" id="recordExport" href="#" download><svg class="ico">
+                  <use href="#i-download" />
+                </svg>Export CSV</a>
+              <button class="btn danger" id="recordClear" type="button"><svg class="ico">
+                  <use href="#i-trash" />
+                </svg>Clear…</button>
+            </div>
+          </div>
+          <div class="table-wrap records-table">
+            <table class="data" id="recordTable">
+              <thead id="recordHead"></thead>
+              <tbody id="recordRows"></tbody>
+            </table>
+            <p class="empty" id="recordEmpty" hidden>No records yet.</p>
+          </div>
+          <div class="pager">
+            <span id="recordRange" class="hint">–</span>
+            <div class="pager-btns">
+              <button class="btn" id="recordPrev" type="button">Previous</button>
+              <button class="btn" id="recordNext" type="button">Next</button>
+            </div>
+          </div>
+          <p class="hint db-line" id="dbInfo"></p>
+        </div>
+
+        <dialog id="confirmDialog">
+          <form method="dialog">
+            <div class="dialog-icon danger"><svg class="ico">
+                <use href="#i-trash" />
+              </svg></div>
+            <h2 id="confirmTitle">Delete stored records?</h2>
+            <p class="hint" id="confirmText">This permanently removes the selected history from the database.</p>
+            <div class="dialog-actions">
+              <button class="btn" value="cancel" type="submit">Cancel</button>
+              <button class="btn danger solid" id="confirmOk" value="ok" type="submit">Delete</button>
+            </div>
+          </form>
+        </dialog>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+
+</html>
+```

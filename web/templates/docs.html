@@ -1,0 +1,64 @@
+<!doctype html>
+{# docs.html - the api docs page (/api/docs) #}
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>REST API – PBT205 Prototypes</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+  <style>
+    body {
+      margin: 0;
+      background: #fff;
+      font-family: "IBM Plex Sans", system-ui, sans-serif;
+    }
+
+    .bar {
+      background: #10213a;
+      color: #fff;
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .bar a {
+      color: #c9d4e3;
+      font-size: 14px;
+    }
+
+    .bar strong {
+      font-weight: 600;
+    }
+
+    .fallback {
+      padding: 24px;
+      color: #3a4a63;
+    }
+
+    .swagger-ui .topbar {
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="bar"><strong>PBT205 Prototypes REST API</strong><a href="/">Back to the console</a></div>
+  <div id="swagger">
+    <p class="fallback">Loading the interactive documentation… The raw OpenAPI file is at
+      <a href="/api/v1/openapi.json">/api/v1/openapi.json</a>.
+    </p>
+  </div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" crossorigin></script>
+  <script>
+    if (window.SwaggerUIBundle) {
+      SwaggerUIBundle({
+        url: "/api/v1/openapi.json", dom_id: "#swagger", deepLinking: true,
+        tryItOutEnabled: true, defaultModelsExpandDepth: 0
+      });
+    }
+  </script>
+</body>
+
+</html>

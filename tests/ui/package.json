@@ -1,0 +1,8 @@
+{
+  "name": "pbt205-ui-test",
+  "private": true,
+  "type": "module",
+  "description": "Headless browser test for the PBT205 web console",
+  "scripts": { "test": "node ui_test.mjs http://localhost:8000" },
+  "dependencies": { "esbuild": "^0.24.0", "jsdom": "^25.0.0" }
+}

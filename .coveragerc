@@ -1,0 +1,14 @@
+# Coverage settings for:  python3 -m pytest --cov
+# "patch = subprocess" also measures the command-line programs (chat.py, exchange.py,
+# person.py ...) that the integration tests start as separate processes.
+[run]
+source =
+    common
+    task1_chat
+    task2_trading
+    task3_contact_tracing
+    web
+patch = subprocess
+
+[report]
+skip_empty = True
