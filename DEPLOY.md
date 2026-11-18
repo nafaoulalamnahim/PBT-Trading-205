@@ -3,13 +3,14 @@
 The server runs six containers: RabbitMQ, the exchange, the live price feed,
 the contact tracker, the website and Caddy (which adds https).
 
-## 1. What you need
+## 1. What I used
 
 - An Oracle Cloud account with **Sydney** as the home region.
-- One Always Free instance: Ubuntu 24.04, shape `VM.Standard.A1.Flex`, 1 OCPU, 6 GB.
-- Ports 80 and 443 open in the instance's security list (ingress, source 0.0.0.0/0).
-- A name that points at the server's public IP, for example a free
-  `something.duckdns.org` name. Https needs a name; a bare IP address will not work.
+- One Always Free instance: Ubuntu 24.04, shape `VM.Standard.E2.1.Micro`, 1 OCPU, 1 GB,
+  with 2 GB of swap added. (`VM.Standard.A1.Flex` was out of capacity in Sydney.)
+- Ports 80 and 443 opened in the instance's security list (ingress, source 0.0.0.0/0).
+- The domain `pbt-trading.tech` with an A record pointing at the server's public IP.
+  Https needs a name; a bare IP address will not work.
 
 ## 2. Set up the server (once)
 
