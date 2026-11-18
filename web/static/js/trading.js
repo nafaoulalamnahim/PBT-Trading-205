@@ -2,7 +2,7 @@
 // price chart, order book, trades, portfolios, order ticket and the market simulator
 // orders go: this page -> api -> RabbitMQ -> exchange.py matches them
 
-import { api, poll, $, el, time, money, signed, int, trend, sparkline, toast, setupCanvas, css } from "./lib.js";
+import { api, poll, $, el, time, money, signed, int, trend, sparkline, toast, setupCanvas, css, colourFor } from "./lib.js";
 
 let symbol = sessionStorage.getItem("trade.symbol") || "XYZ";
 let interval = 5;
@@ -10,6 +10,95 @@ let side = "BUY";
 let stops = [];
 let wired = false;
 let tab = "trades";
+let quote = null;
+let pro = null;
+let fitted = "";
+let acct = null;
+let seenTrades = { sym: "", ids: new Set() };
+
+// full name and badge for each market; anything else gets its first letter
+// the Bitcoin symbol: a B with two strokes, tilted, on an orange circle
+const BTC_LOGO = `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" style="fill:#f7931a"/>
+<g transform="rotate(14 16 16)" style="fill:#fff"><text x="16.4" y="22.9" text-anchor="middle"
+font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="19.5">B</text>
+<rect x="12.9" y="5.6" width="2" height="4.2"/><rect x="16.7" y="5.6" width="2" height="4.2"/>
+<rect x="12.9" y="22.2" width="2" height="4.2"/><rect x="16.7" y="22.2" width="2" height="4.2"/></g></svg>`;
+
+// our own mark for the made-up XYZ Corp
+const XYZ_LOGO = `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" style="fill:#7c4dff"/>
+<path d="M10.5 10.5l11 11M21.5 10.5l-11 11" style="fill:none;stroke:#fff;stroke-width:3.4;stroke-linecap:round"/>
+<circle cx="16" cy="16" r="2.6" style="fill:#7c4dff"/></svg>`;
+
+// a logo file dropped into web/static/img/markets/, e.g. ETHUSDT.svg or ETHUSDT.png
+const logoFiles = {};
+function findLogoFile(s) {
+    if (s in logoFiles || !window.Image) return;
+    logoFiles[s] = null;
+    const look = (types) => {
+        if (!types.length) return;
+        const img = new Image();
+        img.onload = () => { logoFiles[s] = img.src; };
+        img.onerror = () => look(types.slice(1));
+        img.src = `/static/img/markets/${s}.${types[0]}`;
+    };
+    look(["svg", "png"]);
+}
+
+const MARKETS = {
+    BTCUSDT: { name: "Bitcoin", mark: "B", colour: "#f7931a", logo: BTC_LOGO },
+    ETHUSDT: { name: "Ethereum", mark: "E", colour: "#627eea" },
+    SOLUSDT: { name: "Solana", mark: "S", colour: "#12a48b" },
+    XYZ: { name: "XYZ Corp", mark: "X", colour: "#7c4dff", logo: XYZ_LOGO },
+};
+const market = (s) => MARKETS[s] || { name: s, mark: s[0], colour: colourFor(s) };
+function badge(s, size = "") {
+    const m = market(s);
+    if (!m.logo) findLogoFile(s);
+    if (logoFiles[s]) return el("img", { class: `coin logo ${size}`, src: logoFiles[s], alt: "" });
+    if (!m.logo) return el("span", { class: `coin ${size}`, style: `background:${m.colour}`, text: m.mark, "aria-hidden": "true" });
+    const node = el("span", { class: `coin logo ${size}`, "aria-hidden": "true" });
+    node.innerHTML = m.logo;
+    return node;
+}
+const title = (s) => [badge(s, "big"), el("strong", { text: market(s).name }), el("span", { class: "code", text: s })];
+
+const SVG = "http://www.w3.org/2000/svg";
+const SLICES = ["var(--trading)", "var(--tracing)", "var(--chat)", "#d46bb5", "var(--muted)"];
+
+// 6512345 -> "6.5M"
+const compact = (v) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v);
+// no animation in the test browser or when the system asks for less motion
+const still = !window.requestAnimationFrame
+    || Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+// counts a number up or down to its new value
+function countTo(node, value, format) {
+    const from = node.shown;
+    node.shown = value;
+    if (still || from === undefined || from === value) {
+        node.textContent = format(value);
+        return;
+    }
+    const started = performance.now();
+    const step = (now) => {
+        const t = Math.min(1, (now - started) / 500);
+        if (node.shown !== value) return;
+        node.textContent = format(from + (value - from) * (1 - (1 - t) ** 3));
+        if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+}
+
+// a short green or red flash when a price moves
+function flash(node, change) {
+    if (still || !change) return;
+    node.classList.remove("flash-up", "flash-down");
+    void node.offsetWidth;
+    node.classList.add(change > 0 ? "flash-up" : "flash-down");
+}
+
+const cash = (v) => Number(v).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pnl = (v) => Math.abs(v) >= 10000 ? (v > 0 ? "+" : "") + compact(v) : signed(v);
 
 // switch to another stock
 function setSymbol(s) {
@@ -26,35 +115,247 @@ async function refreshWatchlist() {
     $("watchlist").replaceChildren(...symbols.map((s) => el("li", {},
         el("button", { class: s.symbol === symbol ? "on" : "", onclick: () => setSymbol(s.symbol),
             "aria-current": s.symbol === symbol ? "true" : null },
-            el("span", { class: "sym", text: s.symbol }),
-            el("span", { class: "last", text: money(s.last) }),
-            sparkline(s.spark),
+            badge(s.symbol),
+            el("span", { class: "sym", text: market(s.symbol).name }),
+            el("span", { class: "last", text: money(s.last ?? s.reference) }),
+            el("span", { class: "sub" }, s.symbol, sparkline(s.spark)),
             el("span", { class: `pct ${trend(s.change_pct)}`, text: s.change_pct === null ? "" : `${signed(s.change_pct)}%` })))));
     if (!symbols.find((s) => s.symbol === symbol) && symbols.length) setSymbol(symbols[0].symbol);
+    renderCards(symbols);
+    renderMix(symbols);
+}
+
+// ----------------------------------------------------------------- cards
+function renderCards(symbols) {
+    const trades = symbols.reduce((n, s) => n + s.trades, 0);
+    const volume = symbols.reduce((n, s) => n + s.volume, 0);
+    const value = symbols.reduce((n, s) => n + (s.vwap || 0) * s.volume, 0);
+    const markets = symbols.filter((s) => s.trades).length;
+    if (trades) countTo($("tkValue"), value, compact);
+    else $("tkValue").textContent = "–";
+    if ($("tkTrades").shown === undefined) $("tkTrades").shown = 0;
+    countTo($("tkTrades"), trades, (v) => int(Math.round(v)));
+    $("tkTradesFoot").textContent = trades ? `${int(volume)} shares on ${markets} ${markets === 1 ? "market" : "markets"}` : "no trades yet";
+
+    const live = symbols.filter((s) => s.feed_live).map((s) => s.symbol);
+    const known = symbols.some((s) => s.reference !== null && s.reference !== undefined);
+    $("tkFeed").textContent = live.length ? "Live" : known ? "Offline" : "–";
+    $("tkFeed").className = `kpi-value ${live.length ? "up" : known ? "down" : ""}`;
+    $("tkFeedFoot").textContent = live.length ? `${live.join(", ")} from Binance`
+        : known ? "the bots use simulated prices" : "waiting for prices";
+}
+
+// donut: each market's share of all trades
+function renderMix(symbols) {
+    const rows = symbols.filter((s) => s.trades).sort((a, b) => b.trades - a.trades);
+    const slices = rows.slice(0, 4).map((s) => ({ name: s.symbol, trades: s.trades }));
+    const rest = rows.slice(4).reduce((n, s) => n + s.trades, 0);
+    if (rest) slices.push({ name: "Other", trades: rest });
+    const total = slices.reduce((n, s) => n + s.trades, 0);
+
+    // keep the same circles so a change in share slides instead of jumping
+    const donut = $("mixDonut");
+    while (donut.children.length > slices.length) donut.lastElementChild.remove();
+    let used = 0;
+    slices.forEach((s, i) => {
+        const share = s.trades / total * 100;
+        let arc = donut.children[i];
+        if (!arc) {
+            arc = document.createElementNS(SVG, "circle");
+            const attrs = { cx: 21, cy: 21, r: 15.915, fill: "none", stroke: SLICES[i], "stroke-width": 6,
+                "stroke-dasharray": "0 100", "stroke-dashoffset": 25 };
+            for (const [k, v] of Object.entries(attrs)) arc.setAttribute(k, v);
+            donut.append(arc);
+            if (!still) void arc.getBoundingClientRect();
+        }
+        arc.setAttribute("stroke-dasharray", `${share} ${100 - share}`);
+        arc.setAttribute("stroke-dashoffset", 25 - used);
+        used += share;
+    });
+    $("mixLegend").replaceChildren(...(total ? slices.map((s, i) => el("li", {},
+        el("span", { class: "swatch", style: `background:${SLICES[i]}` }),
+        el("span", { text: s.name }),
+        el("span", { class: "num", text: `${(s.trades / total * 100).toFixed(1)}%` })))
+        : [el("li", { class: "empty", text: "No trades yet." })]));
+}
+
+// profit and loss: the card for the signed-in trader and the bars for everyone
+async function refreshTraders() {
+    const { traders } = await api("/trading/portfolios");
+    const me = $("tTrader").value.trim();
+    const mine = traders.find((t) => t.trader === me);
+    if (!acct) {
+        $("tkPnl").textContent = mine ? pnl(mine.total_pnl) : "–";
+        $("tkPnl").className = `kpi-value ${mine ? trend(mine.total_pnl) : ""}`;
+        $("tkPnlFoot").textContent = mine ? `realised ${pnl(mine.realised)} · open ${pnl(mine.unrealised)}`
+            : me ? `${me} has not traded yet` : "enter a trader name on the order ticket";
+    }
+
+    // best three and worst three
+    const shown = traders.length > 6 ? [...traders.slice(0, 3), ...traders.slice(-3)] : traders;
+    const max = Math.max(1, ...shown.map((t) => Math.abs(t.total_pnl)));
+    const bars = $("pnlBars");
+    if (!shown.length) {
+        bars.replaceChildren(el("p", { class: "empty", text: "Traders appear here once they have traded." }));
+        return;
+    }
+    // same rows as last time: only move the bars, so they slide
+    const rows = [...bars.querySelectorAll(".hbar")];
+    if (rows.length !== shown.length) {
+        bars.replaceChildren(...shown.map(() => el("div", { class: "hbar" },
+            el("span", { class: "hbar-name" }),
+            el("span", { class: "hbar-track" }, el("span", { class: "hbar-fill", style: "width:0%" })),
+            el("span", { class: "hbar-value" }))));
+        if (!still) void bars.offsetWidth;
+    }
+    shown.forEach((t, i) => {
+        const [name, track, value] = bars.children[i].children;
+        name.textContent = t.trader;
+        track.firstElementChild.className = `hbar-fill ${trend(t.total_pnl)}`;
+        track.firstElementChild.style.width = `${Math.abs(t.total_pnl) / max * 100}%`;
+        value.className = `hbar-value ${trend(t.total_pnl)}`;
+        value.textContent = pnl(t.total_pnl);
+    });
+}
+
+// --------------------------------------------------------------- account
+// the signed-in trader's made-up money, shares and waiting orders
+async function refreshAccount() {
+    let a = { enabled: false };
+    try { a = await api("/trading/account"); }
+    catch (e) { if (e.status !== 404) throw e; }
+    acct = a.enabled ? a : null;
+    $("walletPanel").hidden = !acct;
+    renderCost();
+    if (!acct) return;
+
+    $("tkPnl").textContent = pnl(acct.pnl);
+    $("tkPnl").className = `kpi-value ${trend(acct.pnl)}`;
+    $("tkPnlFoot").textContent = `account value ${cash(acct.equity)} · started with ${cash(acct.starting_cash)}`;
+
+    const rows = [["Cash available", cash(acct.available)], ["Held by waiting orders", cash(acct.reserved)],
+        ["Shares value", cash(acct.holdings_value)], ["Account value", cash(acct.equity)]];
+    $("walletRows").replaceChildren(...rows.map(([k, v]) => el("div", {}, el("dt", { text: k }), el("dd", { text: v }))));
+
+    $("walletHoldings").replaceChildren(...(acct.positions.length ? acct.positions.map((p) => el("div", { class: "wallet-line" },
+        badge(p.symbol, "small"),
+        el("button", { type: "button", class: "wallet-sym", text: market(p.symbol).name, title: `Open ${p.symbol}`, onclick: () => setSymbol(p.symbol) }),
+        el("span", { class: "num", text: `${int(p.quantity)} sh` }),
+        el("span", { class: "num", text: p.value === null ? "–" : cash(p.value) })))
+        : [el("p", { class: "empty", text: "None yet. Buy something to start." })]));
+
+    $("walletOrders").replaceChildren(...(acct.open_orders.length ? acct.open_orders.map((o) => el("div", { class: "wallet-line" },
+        el("span", {}, el("span", { class: o.side === "BUY" ? "up" : "down", text: o.side === "BUY" ? "Buy" : "Sell" }),
+            ` ${int(o.quantity)} ${o.symbol} @ ${money(o.price)}`),
+        el("button", { type: "button", class: "btn small", text: "Cancel", onclick: (e) => cancelOrder(o, e.target) })))
+        : [el("p", { class: "empty", text: "No orders are waiting." })]));
+}
+
+async function cancelOrder(o, button) {
+    button.disabled = true;
+    try {
+        await api(`/trading/orders/${o.order_id}`, { method: "DELETE" });
+        toast(`Cancel sent for ${o.side === "BUY" ? "buy" : "sell"} ${o.quantity} ${o.symbol}`);
+        setTimeout(() => { refreshAccount(); refreshBook(); }, 500);
+    } catch (err) {
+        toast(err.message, true);
+        button.disabled = false;
+    }
+}
+
+// the line under the quantity: what the order costs and what the account can afford
+function renderCost() {
+    const qty = Number($("tQty").value), price = Number($("tPrice").value);
+    const sym = $("tSymbol").value.trim().toUpperCase();
+    const parts = [];
+    if (qty > 0 && price > 0) parts.push(`Order value ${cash(qty * price)}`);
+    if (acct && side === "BUY") parts.push(`${cash(acct.available)} cash available`);
+    if (acct && side === "SELL") {
+        const held = acct.positions.find((p) => p.symbol === sym);
+        parts.push(`you can sell ${held ? int(held.sellable) : 0} ${sym}`);
+    }
+    $("tCost").textContent = parts.join(" · ");
+    $("qtyMax").hidden = !acct;
+}
+
+// the most the account can buy at this price, or sell of this market
+function maxQuantity() {
+    const sym = $("tSymbol").value.trim().toUpperCase();
+    if (side === "SELL") {
+        const held = acct.positions.find((p) => p.symbol === sym);
+        return held ? held.sellable : 0;
+    }
+    const price = Number($("tPrice").value);
+    return price > 0 ? Math.floor(acct.available / price) : 0;
 }
 
 // ----------------------------------------------------------------- quote
 async function refreshQuote() {
     let s;
     try { s = await api(`/trading/symbols/${symbol}`); }
-    catch (e) { if (e.status === 404) { renderEmptyQuote(); return; } throw e; }
-    $("quoteSymbol").textContent = symbol === "XYZ" ? "XYZ Corp" : symbol;
-    $("quotePrice").textContent = money(s.last);
+    catch (e) { if (e.status === 404) { quote = null; renderEmptyQuote(); return; } throw e; }
+    quote = s;
+    $("quoteSymbol").replaceChildren(...title(symbol));
+    const price = $("quotePrice");
+    if (price.sym === symbol && price.last !== undefined && s.last !== null) flash(price, s.last - price.last);
+    price.sym = symbol;
+    price.last = s.last === null ? undefined : s.last;
+    price.textContent = money(s.last);
     const chg = $("quoteChange");
     chg.className = `chg ${trend(s.change)}`;
     chg.textContent = s.change === null ? "No trades yet" : `${signed(s.change)} (${signed(s.change_pct)}%)`;
     const stats = [["Open", money(s.open)], ["High", money(s.high)], ["Low", money(s.low)], ["VWAP", money(s.vwap)],
         ["Best bid", money(s.best_bid)], ["Best ask", money(s.best_ask)], ["Volume", int(s.volume)], ["Trades", int(s.trades)]];
+    if (hasLivePrice(s)) stats.push(["Live price", money(s.reference)],
+        ["Gap to live", s.gap_pct === null ? "–" : `${signed(s.gap_pct, 3)}%`]);
     $("quoteStats").replaceChildren(...stats.map(([k, v]) => el("div", {}, el("dt", { text: k }), el("dd", { text: v }))));
-    if (!$("tPrice").value && s.last) $("tPrice").value = s.last.toFixed(2);
+    renderFeed(s);
+    renderPressure(s);
+    const fill = s.last || (s.feed_live ? s.reference : null);
+    if (!$("tPrice").value && fill) $("tPrice").value = fill.toFixed(2);
+    renderCost();
+}
+
+// three split bars: buyers' side in green, sellers' side in red
+function renderPressure(s) {
+    const total = (s.buys || 0) + (s.sells || 0);
+    $("pressure").hidden = !total;
+    if (!total) return;
+    const split = (bar, a, b) => { $(bar).style.width = `${a + b ? a / (a + b) * 100 : 50}%`; };
+    $("pBuys").textContent = int(s.buys);
+    $("pSells").textContent = int(s.sells);
+    split("pTradesBar", s.buys, s.sells);
+    $("pBuyVol").textContent = compact(s.buy_volume);
+    $("pSellVol").textContent = compact(s.sell_volume);
+    split("pVolBar", s.buy_volume, s.sell_volume);
+    $("pBuyers").textContent = int(s.buyers);
+    $("pSellers").textContent = int(s.sellers);
+    split("pTradersBar", s.buyers, s.sellers);
+}
+
+function hasLivePrice(s) {
+    return Boolean(s) && s.reference !== null && s.reference !== undefined;
+}
+
+// the line under the price: is the real market feed working
+function renderFeed(s) {
+    const line = $("feedLine");
+    line.hidden = !hasLivePrice(s);
+    if (line.hidden) return;
+    line.classList.toggle("live", s.feed_live);
+    $("feedText").textContent = s.feed_live
+        ? `Live market price ${money(s.reference)} (Binance)`
+        : `Live feed offline. Last real price ${money(s.reference)}. The bots use simulated prices.`;
 }
 
 // quote box when a stock has no orders yet
 function renderEmptyQuote() {
-    $("quoteSymbol").textContent = symbol;
+    $("quoteSymbol").replaceChildren(...title(symbol));
     $("quotePrice").textContent = "–";
     $("quoteChange").textContent = "No orders yet";
     $("quoteStats").replaceChildren();
+    $("pressure").hidden = true;
+    renderFeed(null);
 }
 
 // ----------------------------------------------------------------- chart
@@ -62,7 +363,75 @@ async function refreshChart() {
     let candles = [];
     try { ({ candles } = await api(`/trading/symbols/${symbol}/candles?interval=${interval}&limit=60`)); }
     catch (e) { if (e.status !== 404) throw e; }
-    drawChart(candles);
+    if (proChart()) drawProChart(candles);
+    else drawChart(candles);
+}
+
+// sets up the chart library once; false means use the canvas chart below
+function proChart() {
+    if (pro !== null) return pro;
+    const L = window.LightweightCharts;
+    if (!L) return (pro = false);
+    try {
+        $("priceChartPro").hidden = false;
+        $("priceChart").hidden = true;
+        const chart = L.createChart($("priceChartPro"), {
+            autoSize: true,
+            timeScale: { timeVisible: true, secondsVisible: true, borderVisible: false, maxBarSpacing: 18 },
+            rightPriceScale: { borderVisible: false },
+            crosshair: { mode: L.CrosshairMode.Normal },
+        });
+        const candles = chart.addSeries(L.CandlestickSeries, { borderVisible: false });
+        const volume = chart.addSeries(L.HistogramSeries, {
+            priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
+        candles.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.26 } });
+        volume.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+        pro = { L, chart, candles, volume, live: null };
+    } catch (e) {
+        console.error(e);
+        $("priceChartPro").hidden = true;
+        $("priceChart").hidden = false;
+        pro = false;
+    }
+    return pro;
+}
+
+function drawProChart(candles) {
+    const { L, chart, volume } = pro;
+    const up = css("--up"), down = css("--down"), rule = css("--rule-soft");
+    chart.applyOptions({
+        layout: { background: { color: "transparent" }, textColor: css("--muted"), fontFamily: css("--mono") },
+        grid: { vertLines: { color: rule }, horzLines: { color: rule } },
+    });
+    pro.candles.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
+
+    // the library shows UTC, so shift to local time
+    const shift = new Date().getTimezoneOffset() * 60;
+    pro.candles.setData(candles.map((c) => ({ time: c.start - shift, open: c.open, high: c.high, low: c.low, close: c.close })));
+    volume.setData(candles.map((c) => ({ time: c.start - shift, value: c.volume, color: (c.close >= c.open ? up : down) + "55" })));
+
+    // dashed line at the real market price
+    const real = quote && quote.symbol === symbol && quote.feed_live ? quote.reference : null;
+    if (real === null && pro.live) {
+        pro.candles.removePriceLine(pro.live);
+        pro.live = null;
+    } else if (real !== null) {
+        const line = { price: real, color: css("--accent"), lineWidth: 1, lineStyle: L.LineStyle.Dashed, title: "Live" };
+        if (pro.live) pro.live.applyOptions(line);
+        else pro.live = pro.candles.createPriceLine(line);
+    }
+
+    const empty = $("chartEmpty");
+    empty.hidden = candles.length > 0;
+    empty.textContent = real !== null
+        ? "No trades yet. Start the market simulation and the bots will trade around the live price."
+        : "The chart appears after the first trade. Place two crossing orders, or start the market simulation.";
+
+    const key = `${symbol}:${interval}:${candles.length > 0}`;
+    if (key !== fitted) {
+        chart.timeScale().fitContent();
+        fitted = key;
+    }
 }
 
 // draw the candlestick price chart
@@ -156,11 +525,19 @@ async function refreshTab() {
         let trades = [];
         try { ({ trades } = await api(`/trading/symbols/${symbol}/trades?limit=40`)); }
         catch (e) { if (e.status !== 404) throw e; }
-        $("tradeRows").replaceChildren(...(trades.length ? trades.map((t) => el("tr", {},
-            el("td", { text: time(t.timestamp) }), el("td", { class: "num", text: money(t.price) }),
-            el("td", { class: "num", text: t.quantity }), el("td", { text: t.buyer }), el("td", { text: t.seller }),
-            el("td", {}, el("span", { class: t.aggressor === "BUY" ? "up" : "down", text: t.aggressor === "BUY" ? "Buyer" : "Seller" }))))
-            : [el("tr", {}, el("td", { colspan: 6, class: "empty", text: `No ${symbol} trades yet.` }))]));
+        const first = seenTrades.sym !== symbol;
+        if (first) seenTrades = { sym: symbol, ids: new Set() };
+        const fresh = (t) => !first && !still && !seenTrades.ids.has(t.trade_id);
+        const classes = trades.map((t) => fresh(t) ? "fresh" : "");
+        trades.forEach((t) => seenTrades.ids.add(t.trade_id));
+        $("tradeRows").replaceChildren(...(trades.length ? trades.map((t, i) => {
+            const buy = t.aggressor === "BUY", tone = buy ? "up" : "down";
+            return el("tr", { class: classes[i] },
+                el("td", { text: time(t.timestamp) }),
+                el("td", {}, el("span", { class: `side-tag ${tone}`, text: buy ? "Buy" : "Sell" })),
+                el("td", { class: `num ${tone}`, text: money(t.price) }),
+                el("td", { class: "num", text: t.quantity }), el("td", { text: t.buyer }), el("td", { text: t.seller }));
+        }) : [el("tr", {}, el("td", { colspan: 6, class: "empty", text: `No ${symbol} trades yet.` }))]));
     } else {
         const { traders } = await api("/trading/portfolios");
         $("portfolioRows").replaceChildren(...(traders.length ? traders.map((t) => el("tr", {},
@@ -184,8 +561,10 @@ function renderSim(s) {
     const b = $("simToggle");
     b.classList.toggle("running", s.running);
     b.textContent = s.running ? "Stop market simulation" : "Start market simulation";
+    const live = Object.values(s.price_source || {}).includes("live");
     $("simStatus").textContent = s.running
-        ? `${s.traders.length} automated traders have sent ${int(s.orders_sent)} orders on ${s.symbols.join(", ")}.`
+        ? `${s.traders.length} automated traders have sent ${int(s.orders_sent)} orders on ${s.symbols.join(", ")}. `
+            + (live ? "Prices follow the live market." : "Prices are simulated.")
         : "Automated traders place orders so you can watch a live market.";
 }
 
@@ -200,6 +579,7 @@ function setSide(next) {
     $("ticket").classList.toggle("buy-mode", side === "BUY");
     $("ticket").classList.toggle("sell-mode", side === "SELL");
     $("tSubmit").textContent = side === "BUY" ? "Place buy order" : "Place sell order";
+    renderCost();
 }
 
 // connect the buttons and forms (only once)
@@ -218,10 +598,11 @@ function wire() {
         btn.disabled = true;
         try {
             const r = await api("/trading/orders", { method: "POST", body: {
-                username: $("tTrader").value.trim(), side, price: $("tPrice").value, quantity: 100, symbol: sym } });
+                username: $("tTrader").value.trim(), side, price: $("tPrice").value, quantity: $("tQty").value, symbol: sym } });
             sessionStorage.setItem("trade.trader", $("tTrader").value.trim());
             msg.className = "form-msg ok";
-            msg.textContent = `Order sent: ${r.order.side === "BUY" ? "buy" : "sell"} 100 ${r.order.symbol} at ${money(r.order.price)}. The exchange is matching it.`;
+            msg.textContent = `Order sent: ${r.order.side === "BUY" ? "buy" : "sell"} ${r.order.quantity} ${r.order.symbol} at ${money(r.order.price)}. The exchange is matching it.`;
+            refreshAccount();
             if (sym !== symbol) setSymbol(sym); else setTimeout(refreshAll, 400);
         } catch (err) {
             msg.className = "form-msg err";
@@ -229,6 +610,15 @@ function wire() {
         } finally {
             btn.disabled = false;
         }
+    });
+    ["tQty", "tPrice", "tSymbol"].forEach((id) => $(id).addEventListener("input", renderCost));
+    $("qtyQuick").addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        const qty = b.dataset.q === "max" ? maxQuantity() : Number(b.dataset.q);
+        if (qty < 1) { toast(side === "BUY" ? "Not enough cash for one share at this price" : "You have none to sell", true); return; }
+        $("tQty").value = qty;
+        renderCost();
     });
     $("simToggle").addEventListener("click", async () => {
         const running = $("simToggle").classList.contains("running");
@@ -260,7 +650,7 @@ function wire() {
 
 // update everything at once (after picking a stock)
 function refreshAll() {
-    refreshWatchlist(); refreshQuote(); refreshChart(); refreshBook(); refreshTab();
+    refreshWatchlist(); refreshQuote().then(refreshChart); refreshBook(); refreshTab();
 }
 
 // called when you open the trading page
@@ -268,7 +658,7 @@ export function mount() {
     wire();
     $("tSymbol").value = symbol;
     stops = [poll(refreshWatchlist, 2000), poll(refreshQuote, 1000), poll(refreshChart, 2000),
-        poll(refreshBook, 1000), poll(refreshTab, 1500), poll(refreshSim, 2000)];
+        poll(refreshBook, 1000), poll(refreshTab, 1500), poll(refreshSim, 2000), poll(refreshTraders, 3000), poll(refreshAccount, 1500)];
 }
 
 // called when you leave the page - stop updating

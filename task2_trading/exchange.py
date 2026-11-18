@@ -18,8 +18,10 @@ from task2_trading.order_book import (
     ORDER_QUEUE,
     MatchingEngine,
     book_key,
+    cancelled_key,
     order_from_message,
     trades_key,
+    validate_symbol,
 )
 
 
@@ -50,8 +52,35 @@ def main(argv=None):
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    # this runs every time a new order comes in
-    def on_order(_routing_key, payload):
+    # takes a waiting order out of the book and tells everyone the result
+    def on_cancel(payload):
+        try:
+            symbol = validate_symbol(payload.get("symbol"))
+        except ValueError as error:
+            print(f"[{now()}] REJECTED cancel {payload}: {error}")
+            return
+        order_id = str(payload.get("order_id", ""))
+        username = str(payload.get("username", ""))
+        book = engine.book(symbol)
+        order = book.cancel(order_id, username)
+
+        # found=False means it was not waiting any more (already matched, or never arrived)
+        answer = {"order_id": order_id, "username": username, "symbol": symbol,
+                  "found": order is not None, "timestamp": time.time()}
+        if order is not None:
+            answer.update(side=order.side, price=order.price, quantity=order.quantity)
+            print(f"[{now()}] CANCEL {username:<10} {order.side:<4} "
+                  f"{order.quantity} {symbol} @ {order.price:.2f}")
+        else:
+            print(f"[{now()}] CANCEL {username:<10} order {order_id} is not in the book")
+        publisher.publish(cancelled_key(symbol), answer)
+        publisher.publish(book_key(symbol), book.depth())
+
+    # this runs every time a new order or a cancel comes in
+    def on_order(routing_key, payload):
+        if routing_key.startswith("cancel."):
+            on_cancel(payload)
+            return
         try:
             order = order_from_message(payload)
         except ValueError as error:
@@ -83,7 +112,7 @@ def main(argv=None):
         subscriber = Subscriber(
             args.endpoint,
             EXCHANGE,
-            ["orders.*"],
+            ["orders.*", "cancel.*"],
             on_order,
             queue=ORDER_QUEUE,
             durable=True,

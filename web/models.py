@@ -92,6 +92,8 @@ class User(db.Model):
     password_hash: Mapped[str] = mapped_column(String(256))
     created_at: Mapped[float] = mapped_column(Float)
     last_login: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # when the trading wallet was (re)started; trades before this don't count
+    funded_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     # the details safe to send to the browser
     def public(self) -> dict:
@@ -138,7 +140,10 @@ class TeamMember(SerializerMixin, db.Model):
 # ---------- upgrading an older database file ----------
 
 # create_all() never adds columns to a table that already exists, so new columns go here
-ADDED_COLUMNS = [("team_members", "username", "VARCHAR(32) DEFAULT ''")]
+ADDED_COLUMNS = [
+    ("team_members", "username", "VARCHAR(32) DEFAULT ''"),
+    ("users", "funded_at", "FLOAT"),
+]
 
 
 # adds any missing column. Returns what was added, e.g. ["team_members.username"]

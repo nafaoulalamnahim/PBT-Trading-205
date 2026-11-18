@@ -32,6 +32,12 @@ COMPONENTS = {
         "args": [],
         "port": None,
     },
+    "feed": {
+        "label": "Live price feed",
+        "script": "task2_trading/price_feed.py",
+        "args": [],
+        "port": None,
+    },
     "tracker": {
         "label": "Contact tracker",
         "script": "task3_contact_tracing/tracker.py",
@@ -91,7 +97,7 @@ def wait_for_docker():
         time.sleep(1)
 
     sys.exit("[start] Docker didn't start. Open Docker Desktop, "
-             "wait for 'Engine running', then try again.")
+            "wait for 'Engine running', then try again.")
 
 
 # starts RabbitMQ in docker if it is not running yet
@@ -103,7 +109,7 @@ def ensure_rabbitmq(endpoint):
 
     if not shutil.which("docker"):
         sys.exit("[start] RabbitMQ isn't running and Docker isn't installed. "
-                 "Install Docker Desktop first.")
+                "Install Docker Desktop first.")
     if not docker_ok():
         wait_for_docker()
 
@@ -149,7 +155,7 @@ def start_component(name, endpoint):
     command = [sys.executable, "-u", script, endpoint] + component["args"]
 
     process = subprocess.Popen(command, cwd=ROOT, stdout=log_file,
-                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     say(f"{component['label']} started (log: logs/{name}.log)")
     return process
 
@@ -174,7 +180,7 @@ def find_cloudflared():
     path = shutil.which("cloudflared")
     if path is None:
         sys.exit("[start] Online mode needs cloudflared. Install it once with:\n"
-                 "    brew install cloudflared")
+                "    brew install cloudflared")
     return path
 
 
@@ -194,7 +200,7 @@ def start_tunnel(cloudflared, port):
     log_file = open(log_path, "w", buffering=1)
     command = [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"]
     process = subprocess.Popen(command, cwd=ROOT, stdout=log_file,
-                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
     say("Opening the public link (about 10 seconds)...")
     for _ in range(120):
@@ -230,6 +236,7 @@ def read_arguments(argv):
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
     parser.add_argument("--share", action="store_true", help="your group can join on the same wifi")
     parser.add_argument("--online", action="store_true", help="public https link + invite code")
+    parser.add_argument("--no-feed", action="store_true", help="don't start the live price feed")
     args = parser.parse_args(argv)
 
     if args.online and args.share:
@@ -248,6 +255,8 @@ def main(argv=None):
         COMPONENTS["web"]["args"].append("--public")
     if args.share:
         COMPONENTS["web"]["args"].append("--share")
+    if args.no_feed:
+        del COMPONENTS["feed"]
     os.makedirs(LOG_DIR, exist_ok=True)
 
     # check cloudflared is installed before we start anything
@@ -257,7 +266,7 @@ def main(argv=None):
 
     if args.online and port_open(WEB_PORT):
         sys.exit("[start] Port 8000 is already in use (probably the normal console). "
-                 "Close that window first, then try again.")
+                "Close that window first, then try again.")
 
     started_rabbit = ensure_rabbitmq(args.endpoint)
     processes = {}

@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-# app.py - the website and its REST api (flask)
-# run: python3 -m web.app <endpoint> [--port 8000]
-#
-# - every page sends what you do to RabbitMQ (same as chat.py / sendOrder.py)
-# - it also listens to all 3 exchanges to keep the live data in state.py up to date
-# - every api address starts with /api/v1, errors look like {"error": {"code", "message"}}
-# - all endpoints are listed at /api/docs
+# app.py - the web console and its REST api (flask)
+# every page publishes to RabbitMQ like the command-line programs, and the app subscribes
+# to all three exchanges to keep state.py up to date. Endpoints are listed at /api/docs
 
 from __future__ import annotations
 
@@ -22,6 +18,7 @@ import sys
 import threading
 import time
 from datetime import timedelta
+from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -35,7 +32,8 @@ from flask import (
     request,
     url_for,
 )
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
+from flask.json.provider import DefaultJSONProvider
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from common.mq import (
@@ -53,6 +51,7 @@ from task1_chat.chat_core import (
 from task2_trading.order_book import (
     EXCHANGE as TRADING_EXCHANGE,
     ORDER_QUEUE,
+    cancel_key,
     make_order,
     orders_key,
     validate_symbol,
@@ -74,6 +73,7 @@ from web.models import (
     ChatRoom,
     RoomMember,
     TeamMember,
+    Trade,
     User,
     db,
 )
@@ -81,6 +81,7 @@ from web.openapi import build_spec
 from web.recorder import Recorder, enable_sqlite_wal, load_history
 from web.simulation import ChatSimulator, MarketSimulator, PeopleSimulator
 from web.state import ChatState, MarketState, MessageLog, TracingState
+from web.wallet import WalletError, Wallets
 
 API = "/api/v1"
 TRACKER_TIMEOUT = 5.0
@@ -92,12 +93,10 @@ PHONE_RE = re.compile(r"^[0-9+()\- ]{6,30}$")
 STUDENT_ID_RE = re.compile(r"^[A-Za-z0-9\-]{1,20}$")
 
 
-# =============================================================================
-# SMALL HELPERS (used by the endpoints further down)
-# =============================================================================
+# ---------- helpers ----------
 
 
-# which database to use: the argument, then $DATABASE_URL, then data/pbt205.db (SQLite)
+# the argument, then $DATABASE_URL, then data/pbt205.db
 def database_url(url: str | None = None) -> str:
     url = url or os.environ.get("DATABASE_URL")
     if url:
@@ -106,7 +105,7 @@ def database_url(url: str | None = None) -> str:
     return "sqlite:///" + DEFAULT_DATABASE
 
 
-# raise this inside an endpoint to send a JSON error back to the browser
+# raised inside an endpoint to send a JSON error
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -135,9 +134,7 @@ def int_arg(name: str, default: int, low: int = 0, high: int = 10**9) -> int:
     return max(low, min(high, value))
 
 
-# matches the tracker's answers to the web requests waiting for them
-# a request asks "who did alice meet?" then waits (register),
-# the answer comes later on the RabbitMQ thread (resolve) and wakes it up
+# a request registers, waits, and is woken when the tracker's answer arrives on the RabbitMQ thread
 class TrackerQueries:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -151,23 +148,21 @@ class TrackerQueries:
 
     def resolve(self, msg: dict) -> None:
         with self._lock:
-            slot = self._waiting.pop(msg.get("request_id"), None)
+            slot = self._waiting.pop(str(msg.get("request_id", "")), None)
         if slot:
             event, answer = slot
             answer.update(msg)
             event.set()
 
-    # stop waiting (the request gave up)
     def discard(self, request_id: str) -> None:
         with self._lock:
             self._waiting.pop(request_id, None)
 
 
-# this computer's address(es) on the local network, e.g. 192.168.1.20
+# this computer's LAN addresses
 def lan_addresses() -> list[str]:
     found = []
-    # Trick: "connecting" a UDP socket sends nothing, but tells us which of our
-    # addresses the computer would use to reach the outside world.
+    # connecting a UDP socket sends nothing but reveals the outbound address
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(("10.255.255.255", 1))
@@ -179,11 +174,9 @@ def lan_addresses() -> list[str]:
             found.append(info[4][0])
     except OSError:
         pass
-    # dict.fromkeys removes duplicates but keeps the order; 127.x is "this computer only".
     return [address for address in dict.fromkeys(found) if not address.startswith("127.")]
 
 
-# read data/<filename>, creating it with make_value() the first time
 def _read_or_create_secret_file(filename: str, make_value) -> str:
     path = os.path.join(ROOT, "data", filename)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -195,8 +188,7 @@ def _read_or_create_secret_file(filename: str, make_value) -> str:
         return f.read().strip()
 
 
-# the key that signs the sign-in cookie: the argument, then $SECRET_KEY, then a random key
-# kept in data/secret_key (so people stay signed in after a restart)
+# the argument, then $SECRET_KEY, then a random key kept in data/secret_key
 def secret_key(key: str | None = None) -> str:
     key = key or os.environ.get("SECRET_KEY")
     if key:
@@ -204,11 +196,10 @@ def secret_key(key: str | None = None) -> str:
     return _read_or_create_secret_file("secret_key", lambda: secrets.token_hex(32))
 
 
-INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I - easy to read out
+INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I
 
 
-# the code new members need in online mode: $PBT205_INVITE_CODE, or a random code kept in
-# data/invite_code (delete that file to get a new one)
+# online mode: $PBT205_INVITE_CODE, or a random code kept in data/invite_code
 def invite_code() -> str:
     code = os.environ.get("PBT205_INVITE_CODE", "").strip()
     if code:
@@ -216,19 +207,14 @@ def invite_code() -> str:
 
     def new_code() -> str:
         letters = "".join(secrets.choice(INVITE_ALPHABET) for _ in range(8))
-        return f"{letters[:4]}-{letters[4:]}"  # e.g. MQXS-W5EU
+        return f"{letters[:4]}-{letters[4:]}"
 
     return _read_or_create_secret_file("invite_code", new_code)
 
 
-# =============================================================================
-# THE APP
-# Everything below lives inside create_app(), so that each app (the real one,
-# or one made by a test) has its own state, database and RabbitMQ connections.
-# =============================================================================
+# ---------- the app ----------
+# everything lives inside create_app() so each app (real or test) has its own state
 
-
-# build the website
 def create_app(
     endpoint: str,
     default_size: int = DEFAULT_SIZE,
@@ -241,11 +227,10 @@ def create_app(
     if public and not login_required:
         raise ValueError("an online console must keep sign-in switched on")
 
-    # =========================================================================
-    # 1. SETTINGS AND SECURITY HEADERS
-    # =========================================================================
+    # ---- settings and security headers ----
     app = Flask(__name__)
-    app.json.sort_keys = False
+    if isinstance(app.json, DefaultJSONProvider):
+        app.json.sort_keys = False
 
     if invite is not None:
         required_invite = invite
@@ -258,83 +243,93 @@ def create_app(
         SQLALCHEMY_DATABASE_URI=database_url(database),
         SECRET_KEY=secret_key(secret),
         LOGIN_REQUIRED=login_required,
-        SHARE_URLS=[],  # filled in by main() with --share
+        SHARE_URLS=[],  # set by main() with --share
         PUBLIC=public,
         INVITE_CODE=required_invite,
-        SESSION_COOKIE_HTTPONLY=True,  # JavaScript can't read the sign-in cookie
-        SESSION_COOKIE_SAMESITE="Lax",  # other websites can't use it
-        SESSION_COOKIE_SECURE=public,  # online: only ever sent over https
-        PERMANENT_SESSION_LIFETIME=timedelta(days=14),  # "keep me signed in"
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=public,  # https only when online
+        PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     )
     if public:
-        # Trust exactly ONE proxy (the tunnel) to tell us the visitor's address,
-        # whether they used https, and which host name they typed.
+        # trust exactly one proxy (the tunnel) for the visitor's address, scheme and host
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
-    # added to every answer the website sends
     @app.after_request
     def security_headers(resp):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         if public:
-            # "always use https for this site for the next year"
             resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return resp
 
     log = MessageLog()
     chat = ChatState()
     market = MarketState()
+    wallets = Wallets()
     tracing = TracingState(default_size)
     queries = TrackerQueries()
 
     def last_traded_price(symbol):
         return market.stats(symbol)["last"] if market.has_symbol(symbol) else None
 
-    market_sim = MarketSimulator(endpoint, last_traded_price)
+    market_sim = MarketSimulator(endpoint, last_traded_price, market.reference_price)
     people = PeopleSimulator(endpoint)
     chat_users = ChatSimulator(endpoint)
 
-    # =========================================================================
-    # 2. THE DATABASE AND HISTORY
-    # Loaded BEFORE we start listening, so the old history comes first and new
-    # live messages are added after it.
-    # =========================================================================
+    # gives the account its wallet, rebuilt from the trades stored since it was funded
+    def open_wallet(user: User) -> None:
+        if user.funded_at is None:
+            user.funded_at = time.time()
+            db.session.commit()
+        name = user.username
+        mine = select(Trade.symbol, Trade.quantity, Trade.price, Trade.buyer).where(
+            Trade.timestamp >= user.funded_at, or_(Trade.buyer == name, Trade.seller == name)
+        )
+        fills = []
+        for symbol, quantity, price, buyer in db.session.execute(mine):
+            fills.append((symbol, quantity if buyer == name else -quantity, price))
+        wallets.open(name, fills)
+
+    # ---- database and history (loaded before subscribing, so history comes first) ----
     db.init_app(app)
     with app.app_context():
         enable_sqlite_wal(db.engine)
         db.create_all()
-        ensure_columns()  # databases from an earlier version get the new columns
+        ensure_columns()
         restored = load_history(chat, market, tracing)
+        for user in db.session.execute(select(User)).scalars().all():
+            open_wallet(user)
         for (saved_room,) in db.session.execute(select(ChatRoom.name)):
             chat.ensure_room(saved_room)
     recorder = Recorder(app)
     app.config["restored"] = restored
     app.config["recorder"] = recorder
 
-    # =========================================================================
-    # 3. ACCOUNTS – every page needs a signed-in user (except the public ones)
-    # =========================================================================
-    app.register_blueprint(auth.bp)  # adds /login, /register, /logout, /api/v1/auth/...
+    # ---- accounts ----
+    app.register_blueprint(auth.bp)
 
-    # runs BEFORE every request. Returning something stops the request there
     @app.before_request
     def require_sign_in():
+        path = request.path
+        # API writes must come from this site (browsers always send Origin on POST/PUT/DELETE)
+        if request.method in ("POST", "PUT", "DELETE", "PATCH") and path.startswith("/api/"):
+            origin = request.headers.get("Origin") or request.headers.get("Referer")
+            if origin and urlparse(origin).netloc != request.host:
+                return jsonify(error={"code": "forbidden", "message": "cross-site request blocked"}), 403
         g.user = auth.load_user()
         if g.user or not app.config["LOGIN_REQUIRED"]:
             return None
-        path = request.path
         if path in auth.PUBLIC_PATHS or path.startswith("/static/"):
             return None
         if path.startswith("/api/"):
             return jsonify(error={"code": "unauthorized", "message": "sign in first"}), 401
-        # remember the page they wanted, so we can send them back after login
         target = path
         if request.query_string:
             target = request.full_path.rstrip("?")
         return redirect(url_for("auth.login_page", next=target))
 
-    # values every HTML template can use
     @app.context_processor
     def account():
         user = g.get("user")
@@ -343,7 +338,7 @@ def create_app(
             "csrf": auth.csrf_token() if user else "",
         }
 
-    # who is doing this?
+    # the signed-in user, or the username in the body when accounts are off
     def acting_user(data: dict, field: str = "username") -> str:
         if g.get("user"):
             return g.user.username
@@ -352,17 +347,14 @@ def create_app(
         except ValueError as exc:
             raise ApiError(400, f"invalid_{field}", str(exc)) from None
 
-    # save something via the recorder; a malformed message is shown live but not stored
+    # a malformed message is shown live but not stored
     def record(save_function, *args) -> None:
         try:
             save_function(*args)
         except (KeyError, TypeError, ValueError):
             pass
 
-    # =========================================================================
-    # 4. LISTENING TO RABBITMQ – one handler per exchange
-    # These run on the subscriber threads, for every message on every topic.
-    # =========================================================================
+    # ---- RabbitMQ handlers (run on the subscriber threads) ----
 
     def on_chat(key: str, msg: dict) -> None:
         log.add(CHAT_EXCHANGE, key, msg)
@@ -377,14 +369,22 @@ def create_app(
 
     def on_trading(key: str, msg: dict) -> None:
         log.add(TRADING_EXCHANGE, key, msg)
-        # {...} <= msg.keys() means "all of these keys are in the message"
         if key.startswith("trades.") and {"price", "symbol", "quantity"} <= msg.keys():
             market.on_trade(msg)
+            record(wallets.on_trade, msg)
             record(recorder.trade, msg)
         elif key.startswith("book.") and "symbol" in msg:
             market.on_book(msg)
+        elif key.startswith("cancelled."):
+            wallets.release(str(msg.get("username", "")), str(msg.get("order_id", "")))
+        elif key.startswith("prices.") and {"price", "symbol"} <= msg.keys():
+            try:
+                market.on_price(msg)
+            except (TypeError, ValueError):
+                pass
         elif key.startswith("orders."):
             if market.on_order(msg):  # only store orders we haven't seen before
+                record(wallets.on_order, msg)
                 record(recorder.order, msg)
 
     def on_tracing(key: str, msg: dict) -> None:
@@ -405,7 +405,7 @@ def create_app(
         Subscriber(
             endpoint,
             TRADING_EXCHANGE,
-            ["orders.*", "trades.*", "book.*"],
+            ["orders.*", "trades.*", "book.*", "prices.*", "cancel.*", "cancelled.*"],
             on_trading,
             name="web-trading",
         ),
@@ -425,10 +425,9 @@ def create_app(
         TRADING_EXCHANGE: Publisher(endpoint, TRADING_EXCHANGE),
         TRACING_EXCHANGE: Publisher(endpoint, TRACING_EXCHANGE),
     }
-    # Make sure the exchange's order queue exists, so no order is lost.
-    publishers[TRADING_EXCHANGE].declare_queue(ORDER_QUEUE, ["orders.*"])
+    # so orders sent before the exchange starts are not lost
+    publishers[TRADING_EXCHANGE].declare_queue(ORDER_QUEUE, ["orders.*", "cancel.*"])
 
-    # send a message; if RabbitMQ is down, answer the browser with a 503 error
     def publish(exchange: str, key: str, payload: dict, persistent=False) -> None:
         try:
             publishers[exchange].publish(key, payload, persistent=persistent)
@@ -447,7 +446,7 @@ def create_app(
         if request.path.startswith("/api/"):
             message = f"no such endpoint: {request.path}"
             return jsonify(error={"code": "not_found", "message": message}), 404
-        # Any other address: show the page and let its JavaScript pick the right view.
+        # the page's JavaScript picks the view from the address
         return render_template("index.html"), 200
 
     @app.errorhandler(405)
@@ -492,9 +491,7 @@ def create_app(
         recent = log.recent(int_arg("after", 0), exchange, int_arg("limit", 100, 1, 300))
         return jsonify(messages=recent)
 
-    # =========================================================================
-    # 5. CHAT
-    # =========================================================================
+    # ---- chat ----
 
     def room_name(room: str) -> str:
         try:
@@ -502,13 +499,12 @@ def create_app(
         except ValueError as exc:
             raise ApiError(400, "invalid_room", str(exc)) from None
 
-    # (who is chatting, the id of their browser window)
     def chat_user(data: dict) -> tuple[str, str]:
         return acting_user(data), str(data.get("client_id", ""))[:64]
 
-    # ---- Private group rooms (stored in the database) -------------------------------
+    # private group rooms are stored in the database
 
-    # the room's database row, or None for an ordinary public room
+    # None for an ordinary public room
     def room_record(room: str):
         statement = select(ChatRoom).where(ChatRoom.name == room)
         return db.session.execute(statement).scalar_one_or_none()
@@ -524,7 +520,11 @@ def create_app(
         return db.session.execute(statement).first() is not None
 
     def add_member(room: str, username: str, added_by: str = "") -> None:
-        member = RoomMember(room=room, username=username, added_by=added_by, added_at=time.time())
+        member = RoomMember()
+        member.room = room
+        member.username = username
+        member.added_by = added_by
+        member.added_at = time.time()
         db.session.add(member)
         db.session.commit()
 
@@ -534,7 +534,6 @@ def create_app(
         )
         return {name for (name,) in db.session.execute(statement)}
 
-    # stop anyone who isn't a member of a private room (when accounts are on)
     def require_access(room: str):
         record_ = room_record(room)
         if record_ and record_.private and g.get("user") and not is_member(room, g.user.username):
@@ -573,9 +572,12 @@ def create_app(
         if room_record(name) or name in existing_names:
             raise ApiError(409, "room_exists", f"#{name} already exists - choose another name")
         creator = g.user.username if g.get("user") else ""
-        db.session.add(
-            ChatRoom(name=name, private=True, created_by=creator, created_at=time.time())
-        )
+        new_room = ChatRoom()
+        new_room.name = name
+        new_room.private = True
+        new_room.created_by = creator
+        new_room.created_at = time.time()
+        db.session.add(new_room)
         db.session.commit()
         if creator:
             add_member(name, creator, creator)
@@ -710,7 +712,7 @@ def create_app(
                         "simulated": False,
                     }
                 )
-        # Anyone else in the room right now (e.g. someone using chat.py in a terminal).
+        # anyone else online, e.g. a chat.py user
         for member in online.values():
             result.append(
                 dict(
@@ -730,7 +732,7 @@ def create_app(
             typing=chat.typing(room),
         )
 
-    # ---- Demo chat users (API only; the page no longer shows them) -------------------
+    # demo chat users (API only)
 
     @app.get(f"{API}/chat/simulated")
     def list_chat_users():
@@ -766,9 +768,7 @@ def create_app(
             )
         return "", 204
 
-    # =========================================================================
-    # 6. TRADING
-    # =========================================================================
+    # ---- trading ----
 
     def symbol_name(symbol: str) -> str:
         try:
@@ -808,6 +808,30 @@ def create_app(
             symbol=symbol, interval=interval, candles=market.candles(symbol, interval, limit)
         )
 
+    @app.get(f"{API}/trading/feed")
+    def price_feed():
+        return jsonify(market.feed())
+
+    # the signed-in account's wallet name, or None when accounts are off
+    def wallet_name() -> str | None:
+        if not g.get("user"):
+            return None
+        if not wallets.has(g.user.username):
+            open_wallet(g.user)
+        return g.user.username
+
+    # the price a holding is valued at: the last trade, or the live price before any trade
+    def value_price(symbol: str):
+        stats = market.stats(symbol)
+        return stats["last"] if stats["last"] is not None else stats["reference"]
+
+    @app.get(f"{API}/trading/account")
+    def trading_account():
+        funded = wallet_name()
+        if funded is None:
+            return jsonify(enabled=False)
+        return jsonify(wallets.summary(funded, value_price))
+
     @app.post(f"{API}/trading/orders")
     def place_order():
         data = body()
@@ -819,15 +843,46 @@ def create_app(
                 data.get("quantity", 100),
                 data.get("price"),
                 data.get("symbol") or "XYZ",
+                fixed=False,
             )
         except ValueError as exc:
             raise ApiError(400, "invalid_order", str(exc)) from None
-        # Exactly what sendOrder.py does: a persistent message to orders.<SYMBOL>.
-        publish(TRADING_EXCHANGE, orders_key(order.symbol), order.to_message(), persistent=True)
-        if market.on_order(order.to_message()):
-            record(recorder.order, order.to_message())
-        # 202 Accepted: the EXCHANGE program will match it, a moment later.
+        message = order.to_message()
+
+        # an account can only spend the cash and sell the shares it has
+        funded = wallet_name()
+        if funded:
+            try:
+                wallets.reserve(message)
+            except WalletError as exc:
+                raise ApiError(400, exc.code, str(exc)) from None
+        # same as sendOrder.py
+        try:
+            publish(TRADING_EXCHANGE, orders_key(order.symbol), message, persistent=True)
+        except ApiError:
+            if funded:
+                wallets.release(funded, order.order_id)
+            raise
+        if market.on_order(message):
+            record(recorder.order, message)
+        # 202: the exchange matches it a moment later
         return jsonify(order=order.to_message(), status="accepted"), 202
+
+    @app.delete(f"{API}/trading/orders/<order_id>")
+    def cancel_order(order_id):
+        funded = wallet_name()
+        order = wallets.open_order(funded, order_id) if funded else None
+        if order is None:
+            raise ApiError(404, "unknown_order", "you have no waiting order with that id")
+        # the exchange owns the book, so it does the cancel and answers on cancelled.<symbol>
+        request_message = {
+            "order_id": order["order_id"],
+            "username": funded,
+            "symbol": order["symbol"],
+            "timestamp": time.time(),
+        }
+        publish(TRADING_EXCHANGE, cancel_key(order["symbol"]), request_message, persistent=True)
+        return jsonify(order=order, status="cancelling"), 202
 
     @app.get(f"{API}/trading/portfolios")
     def portfolios():
@@ -861,9 +916,7 @@ def create_app(
             raise ApiError(503, "broker_unavailable", str(exc)) from None
         return jsonify(market_sim.status())
 
-    # =========================================================================
-    # 7. CONTACT TRACING
-    # =========================================================================
+    # ---- contact tracing ----
 
     @app.get(f"{API}/tracing/board")
     def board():
@@ -938,8 +991,7 @@ def create_app(
 
     @app.get(f"{API}/tracing/people/<name>/contacts")
     def person_contacts(name):
-        # This works exactly like query.py: publish to 'query', wait for the
-        # matching answer on 'query-response'.
+        # same as query.py: publish, then wait for the matching answer
         try:
             query = make_query(name)
         except ValueError as exc:
@@ -968,12 +1020,9 @@ def create_app(
             answered_by="tracker",
         )
 
-    # =========================================================================
-    # 8. INVITE LINKS, THE TEAM PAGE AND THE RECORDS PAGE
-    # =========================================================================
+    # ---- invite links, team page, records page ----
 
-    # GET /join/<room>  ->  an invite link. Signed-out visitors sign in first
-    # (require_sign_in sends them to /login) and come back here afterwards.
+    # signed-out visitors go through /login and come back here
     @app.get("/join/<room>")
     def join_room(room):
         try:
@@ -996,9 +1045,8 @@ def create_app(
             invite_code=app.config["INVITE_CODE"],  # only signed-in users get this far
         )
 
-    # ---- Team page -----------------------------------------------------------------
+    # team page
 
-    # check and clean the fields of a team member, or raise a 400 error
     def team_fields(data: dict) -> dict:
 
         def text(key, limit):
@@ -1043,7 +1091,10 @@ def create_app(
 
     @app.post(f"{API}/team")
     def add_team_member():
-        member = TeamMember(**team_fields(body()), created_at=time.time())
+        member = TeamMember()
+        for key, value in team_fields(body()).items():
+            setattr(member, key, value)
+        member.created_at = time.time()
         db.session.add(member)
         db.session.commit()
         return jsonify(member=member.to_dict()), 201
@@ -1062,7 +1113,7 @@ def create_app(
         db.session.commit()
         return "", 204
 
-    # ---- Records page (the stored history) -------------------------------------------
+    # records page
 
     def record_kind(kind: str):
         if kind not in RECORD_KINDS:
@@ -1073,13 +1124,11 @@ def create_app(
             )
         return RECORD_KINDS[kind]
 
-    # build the database query for the Records page from the URL's filters: ?q=word (search),
-    # ?room= ?symbol= ?username= ?side= ?type= (exact), ?since=time
+    # ?q= searches, ?room= ?symbol= ?username= ?side= ?type= match exactly, ?since= is a time
     def record_query(kind: str):
         model, searchable_columns, order_column = record_kind(kind)
         statement = select(model)
 
-        # ?q= : the word may appear in ANY of the searchable columns (ilike = ignore case)
         search = (request.args.get("q") or "").strip()[:64]
         if search:
             pattern = f"%{search}%"
@@ -1101,13 +1150,12 @@ def create_app(
                 ) from None
         return statement, order_column
 
-    # which database we use, and (for SQLite) how big the file is
     def database_info() -> dict:
         url = db.engine.url
         info = {"engine": url.get_backend_name(), "database": url.database}
         if url.get_backend_name() == "sqlite" and url.database:
             path = url.database
-            # In WAL mode recent changes live in a second file, "<name>-wal" - count both.
+            # WAL mode keeps recent changes in a second file
             size = 0
             for file in (path, path + "-wal"):
                 if os.path.exists(file):
@@ -1158,8 +1206,7 @@ def create_app(
         model = RECORD_KINDS[kind][0]
         columns = [column.name for column in model.__table__.columns]
 
-        # A GENERATOR: it hands the file over line by line (yield) instead of
-        # building it all in memory - so even a huge export uses little memory.
+        # streamed row by row, so a big export uses little memory
         def rows():
             buffer = io.StringIO()
             writer = csv.writer(buffer)
@@ -1191,16 +1238,19 @@ def create_app(
         for each in kinds:
             db.session.execute(delete(RECORD_KINDS[each][0]))
         db.session.commit()
-        # Clear the live views too, so the pages match the database.
+        # keep the live views in step with the database
         if "messages" in kinds:
             chat.clear()
-        if "trades" in kinds or "orders" in kinds:
+        if "trades" in kinds:
             market.clear()
+            # the trades are gone, so every wallet starts again
+            db.session.execute(update(User).values(funded_at=time.time()))
+            db.session.commit()
+            wallets.reset()
         if "contacts" in kinds:
             tracing.clear()
         return "", 204
 
-    # stop the simulators, write anything still queued, close the database
     def shutdown():
         market_sim.stop()
         people.stop_all()
@@ -1213,9 +1263,7 @@ def create_app(
     return app
 
 
-# =============================================================================
-# RUNNING THE WEBSITE FROM THE COMMAND LINE
-# =============================================================================
+# ---------- command line ----------
 
 
 def main(argv=None) -> int:
@@ -1268,7 +1316,6 @@ def main(argv=None) -> int:
         f"API docs: http://localhost:{args.port}/api/docs"
     )
 
-    # 127.0.0.1 = only this computer can connect; 0.0.0.0 = the whole network can.
     host = "127.0.0.1"
     if args.share:
         host = "0.0.0.0"
@@ -1276,8 +1323,7 @@ def main(argv=None) -> int:
         for url in app.config["SHARE_URLS"] or ["(no network address found)"]:
             print(f"Shared on your network: {url}   invite link: {url}/join/general")
 
-    # The FIRST Ctrl+C / SIGTERM stops the server. Any further ones (start.py and
-    # the terminal can both send one) are ignored, so the clean-up can finish.
+    # only the first Ctrl+C / SIGTERM counts, so the clean-up can finish
     stopping = []
 
     def stop_once(_signum, _frame):
@@ -1290,9 +1336,7 @@ def main(argv=None) -> int:
 
     try:
         if args.public:
-            # Flask's built-in server is for development only. On the internet we
-            # use Waitress, a production server - still reachable from THIS
-            # computer only; the tunnel is the one thing that connects to it.
+            # a production server, bound to this computer only; the tunnel connects to it
             from waitress import serve
 
             serve(
@@ -1301,8 +1345,7 @@ def main(argv=None) -> int:
                 port=args.port,
                 threads=16,
                 ident="pbt205",
-                # Keep the tunnel's X-Forwarded-* headers for ProxyFix (Waitress
-                # would remove them otherwise). Safe: only this computer can connect.
+                # keep the tunnel's X-Forwarded-* headers for ProxyFix
                 clear_untrusted_proxy_headers=False,
             )
         else:

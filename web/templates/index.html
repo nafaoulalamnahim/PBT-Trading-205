@@ -394,6 +394,28 @@
             <b>latest price XYZ Corp traded at</b>, for several stocks. Orders placed here are matched by
             <code>exchange.py</code>, exactly like orders from <code>sendOrder.py</code>.</span><span
             class="brief-topics"><code>orders.&lt;SYM&gt;</code> → <code>trades.&lt;SYM&gt;</code></span></p>
+        <div class="kpis trade-kpis">
+          <div class="kpi">
+            <span class="kpi-label">Traded value</span>
+            <span class="kpi-value" id="tkValue">–</span>
+            <span class="kpi-foot">price × shares, all markets</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Trades</span>
+            <span class="kpi-value" id="tkTrades">–</span>
+            <span class="kpi-foot" id="tkTradesFoot">no trades yet</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Live price feed</span>
+            <span class="kpi-value" id="tkFeed">–</span>
+            <span class="kpi-foot" id="tkFeedFoot">waiting for prices</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Your profit / loss</span>
+            <span class="kpi-value" id="tkPnl">–</span>
+            <span class="kpi-foot" id="tkPnlFoot">place an order to start</span>
+          </div>
+        </div>
         <div class="trading-layout">
           <aside class="panel watchlist">
             <div class="panel-head">
@@ -413,6 +435,8 @@
                   <h2 id="quoteSymbol">XYZ Corp</h2>
                   <div class="price-line"><span class="price" id="quotePrice">–</span><span class="chg"
                       id="quoteChange"></span></div>
+                  <p class="feed-line" id="feedLine" hidden><span class="feed-dot"></span><span
+                      id="feedText"></span></p>
                 </div>
                 <div class="segmented" id="intervalPick" role="group" aria-label="Candle size">
                   <button data-i="5" class="on">5 s</button><button data-i="15">15 s</button><button data-i="60">1
@@ -420,7 +444,44 @@
                 </div>
               </div>
               <dl class="stats" id="quoteStats"></dl>
-              <canvas id="priceChart" height="260" aria-label="Price chart"></canvas>
+              <div class="pressure" id="pressure" hidden>
+                <div class="press">
+                  <div class="press-head"><span>Buys <b id="pBuys"></b></span><span>Sells <b id="pSells"></b></span></div>
+                  <div class="press-bar"><span id="pTradesBar"></span></div>
+                </div>
+                <div class="press">
+                  <div class="press-head"><span>Bought <b id="pBuyVol"></b></span><span>Sold <b id="pSellVol"></b></span></div>
+                  <div class="press-bar"><span id="pVolBar"></span></div>
+                </div>
+                <div class="press">
+                  <div class="press-head"><span>Buyers <b id="pBuyers"></b></span><span>Sellers <b id="pSellers"></b></span>
+                  </div>
+                  <div class="press-bar"><span id="pTradersBar"></span></div>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <div id="priceChartPro" class="chart-pro" aria-label="Price chart" hidden></div>
+                <canvas id="priceChart" height="260" aria-label="Price chart"></canvas>
+                <p class="chart-empty" id="chartEmpty" hidden></p>
+              </div>
+            </div>
+
+            <div class="trade-charts">
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Trades by market</h2>
+                </div>
+                <div class="mix">
+                  <svg id="mixDonut" viewBox="0 0 42 42" role="img" aria-label="Share of trades per market"></svg>
+                  <ul id="mixLegend" class="legend"></ul>
+                </div>
+              </div>
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Profit and loss by trader</h2>
+                </div>
+                <div id="pnlBars" class="hbars"></div>
+              </div>
             </div>
 
             <div class="panel tabs-panel">
@@ -433,11 +494,11 @@
                   <thead>
                     <tr>
                       <th>Time</th>
+                      <th>Type</th>
                       <th class="num">Price</th>
                       <th class="num">Qty</th>
                       <th>Buyer</th>
                       <th>Seller</th>
-                      <th>Initiated by</th>
                     </tr>
                   </thead>
                   <tbody id="tradeRows"></tbody>
@@ -475,10 +536,26 @@
               <label for="tSymbol">Symbol</label><input id="tSymbol" required maxlength="10" value="XYZ"
                 autocomplete="off">
               <label for="tPrice">Limit price</label><input id="tPrice" type="number" step="0.01" min="0.01" required>
-              <label>Quantity</label><input value="100 shares (fixed)" disabled>
+              <label for="tQty">Quantity</label><input id="tQty" type="number" step="1" min="1" value="10" required>
+              <div class="qty-quick" id="qtyQuick">
+                <button type="button" data-q="1">1</button><button type="button" data-q="5">5</button><button
+                  type="button" data-q="10">10</button><button type="button" data-q="25">25</button><button
+                  type="button" data-q="100">100</button><button type="button" data-q="max" id="qtyMax" hidden>Max</button>
+              </div>
+              <p class="hint ticket-cost" id="tCost"></p>
               <button class="btn primary wide" id="tSubmit" type="submit">Place buy order</button>
               <p class="form-msg" id="tMsg" role="status"></p>
             </form>
+            <div class="panel wallet" id="walletPanel" hidden>
+              <div class="panel-head">
+                <h2>Your account</h2>
+              </div>
+              <dl class="wallet-rows" id="walletRows"></dl>
+              <h3>Shares you own</h3>
+              <div id="walletHoldings"></div>
+              <h3>Waiting orders</h3>
+              <div id="walletOrders"></div>
+            </div>
             <div class="panel book">
               <div class="panel-head">
                 <h2>Order book</h2>
@@ -692,8 +769,8 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="{{ url_for('static', filename='js/vendor/lightweight-charts.standalone.production.js') }}"></script>
   <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 
 </html>
-```

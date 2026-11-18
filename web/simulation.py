@@ -28,15 +28,22 @@ BUYERS = ["mm_alpha", "mm_gamma"]
 SELLERS = ["mm_beta", "mm_delta"]
 BOT_NAMES = BUYERS + SELLERS
 
+WALK_STEP = 0.004     # random walk, about 0.4% per step
+WALK_SPREAD = 0.006
+LIVE_SPREAD = 0.0008  # tighter, so the exchange stays close to the real price
+
 
 # ---- traders ----
 
 # sends a random order every `interval` seconds
 class MarketSimulator:
     # last_price(symbol) -> last trade price, or None
-    def __init__(self, endpoint: str, last_price) -> None:
+    # reference_price(symbol) -> fresh live price from the feed, or None
+    def __init__(self, endpoint: str, last_price, reference_price=None) -> None:
         self.endpoint = endpoint
         self.last_price = last_price
+        self.reference_price = reference_price
+        self.sources: dict[str, str] = {}
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -56,6 +63,9 @@ class MarketSimulator:
             "interval_seconds": self.interval,
             "orders_sent": self.orders_sent,
             "traders": BOT_NAMES,
+            "price_source": {
+                symbol: self.sources.get(symbol, "simulated") for symbol in self.symbols
+            },
         }
 
     def start(self, symbols: list[str], interval: float) -> None:
@@ -64,6 +74,7 @@ class MarketSimulator:
                 self.stop()
             self.symbols = symbols
             self.interval = interval
+            self.sources = {}
             self._stop.clear()
             # connect here so a missing broker fails the request, not the thread
             publisher = Publisher(self.endpoint, TRADING_EXCHANGE)
@@ -79,30 +90,43 @@ class MarketSimulator:
             self._thread.join(timeout=3)
         self._thread = None
 
+    # the side and price of the next bot order
+    def next_quote(self, rng, symbol: str, mids: dict) -> tuple[str, float]:
+        live = self.reference_price(symbol) if self.reference_price else None
+        if live is not None:
+            # follow the real market
+            mid = live
+            spread = LIVE_SPREAD
+            self.sources[symbol] = "live"
+        else:
+            # no fresh live price: random walk, floor at 0.50
+            mid = self.last_price(symbol) or mids[symbol]
+            mid = max(0.5, mid * (1 + rng.gauss(0, WALK_STEP)))
+            spread = WALK_SPREAD
+            self.sources[symbol] = "simulated"
+        mids[symbol] = mid
+
+        side = rng.choice(("BUY", "SELL"))
+        offset = abs(rng.gauss(0, spread)) * mid
+
+        # ~35% of orders cross the mid so trades happen
+        aggressive = rng.random() < 0.35
+        if side == "BUY":
+            price = mid + offset if aggressive else mid - offset
+        else:
+            price = mid - offset if aggressive else mid + offset
+        return side, round(max(0.01, price), 2)
+
     def _run(self, publisher: Publisher) -> None:
         rng = random.Random()
         mids = {symbol: self.last_price(symbol) or 10.0 for symbol in self.symbols}
         try:
             while not self._stop.wait(self.interval):
                 symbol = rng.choice(self.symbols)
-                mid = self.last_price(symbol) or mids[symbol]
-
-                # random walk, about 0.4% per step, floor at 0.50
-                mid = max(0.5, mid * (1 + rng.gauss(0, 0.004)))
-                mids[symbol] = mid
-
-                side = rng.choice(("BUY", "SELL"))
-                offset = abs(rng.gauss(0, 0.006)) * mid
-
-                # ~35% of orders cross the mid so trades happen
-                aggressive = rng.random() < 0.35
-                if side == "BUY":
-                    price = mid + offset if aggressive else mid - offset
-                else:
-                    price = mid - offset if aggressive else mid + offset
+                side, price = self.next_quote(rng, symbol, mids)
 
                 trader = rng.choice(BUYERS if side == "BUY" else SELLERS)
-                order = make_order(trader, side, 100, round(price, 2), symbol)
+                order = make_order(trader, side, 100, price, symbol)
                 publisher.publish(orders_key(symbol), order.to_message(), persistent=True)
                 self.orders_sent += 1
         except MiddlewareError as exc:

@@ -7,3 +7,7 @@ data/
 tools/bin/
 .coverage
 .coverage.*
+
+.DS_Store
+
+.env

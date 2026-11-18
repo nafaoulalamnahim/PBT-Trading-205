@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, field
 EXCHANGE = "trading"
 DEFAULT_SYMBOL = "XYZ"
 FIXED_QUANTITY = 100
+MAX_QUANTITY = 1_000_000
 ORDER_QUEUE = "exchange.orders"
 SIDES = ("BUY", "SELL")
 
@@ -35,6 +36,18 @@ def trades_key(symbol):
 
 def book_key(symbol):
     return f"book.{symbol}"
+
+
+def prices_key(symbol):
+    return f"prices.{symbol}"
+
+
+def cancel_key(symbol):
+    return f"cancel.{symbol}"
+
+
+def cancelled_key(symbol):
+    return f"cancelled.{symbol}"
 
 
 @dataclass
@@ -98,6 +111,8 @@ def validate_quantity(quantity, fixed=True):
         raise ValueError("quantity must be positive")
     if fixed and qty != FIXED_QUANTITY:
         raise ValueError(f"quantity is fixed at {FIXED_QUANTITY} shares for this exchange")
+    if qty > MAX_QUANTITY:
+        raise ValueError(f"quantity must be {MAX_QUANTITY} or less")
     return qty
 
 
@@ -120,12 +135,13 @@ def validate_username(name):
 
 
 # makes a new order and checks everything is ok
-def make_order(username, side, quantity, price, symbol=DEFAULT_SYMBOL):
+# fixed=False lets the website send any whole number of shares
+def make_order(username, side, quantity, price, symbol=DEFAULT_SYMBOL, fixed=True):
     return Order(
         order_id=uuid.uuid4().hex[:12],
         username=validate_username(username),
         side=validate_side(side),
-        quantity=validate_quantity(quantity),
+        quantity=validate_quantity(quantity, fixed),
         price=validate_price(price),
         symbol=validate_symbol(symbol),
     )
@@ -144,6 +160,7 @@ def order_from_message(payload):
         payload["quantity"],
         payload["price"],
         payload.get("symbol", DEFAULT_SYMBOL),
+        fixed=False,
     )
     # keep the same order id the sender used
     if payload.get("order_id"):
@@ -200,6 +217,17 @@ class OrderBook:
             "last_price": self.last_price,
             "timestamp": time.time(),
         }
+
+    # takes a waiting order out of the book, gives back the order or None
+    def cancel(self, order_id, username):
+        for side in (self.bids, self.asks):
+            for entry in side:
+                order = entry[2]
+                if order.order_id == order_id and order.username == username:
+                    side.remove(entry)
+                    heapq.heapify(side)
+                    return order
+        return None
 
     # tries to match a new order and gives back the trades it made
     def submit(self, order):

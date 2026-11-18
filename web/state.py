@@ -14,6 +14,9 @@ from task3_contact_tracing.tracing_core import ContactTracker
 
 EXCHANGES = ("chat", "trading", "tracing")
 
+# a live price older than this is not trusted any more
+FEED_STALE_AFTER = 10.0
+
 
 # ---------- message log (Overview page) ----------
 
@@ -90,6 +93,15 @@ def summarise(exchange: str, key: str, m: dict) -> str:
             if key.startswith("trades."):
                 return (f"Trade {m.get('quantity')} {m.get('symbol')} @ {m.get('price')} "
                         f"({m.get('buyer')} bought from {m.get('seller')})")
+            if key.startswith("cancel."):
+                return f"{m.get('username')} asks to cancel order {m.get('order_id')}"
+            if key.startswith("cancelled."):
+                if not m.get("found"):
+                    return f"Order {m.get('order_id')} was not in the book"
+                return (f"Cancelled {m.get('username')} {m.get('side')} {m.get('quantity')} "
+                        f"{m.get('symbol')} @ {m.get('price')}")
+            if key.startswith("prices."):
+                return f"Live price {m.get('symbol')} {m.get('price')} ({m.get('source')})"
             if key.startswith("book."):
                 bids = m.get("bids") or []
                 asks = m.get("asks") or []
@@ -126,8 +138,7 @@ class ChatState:
         # room -> {username: {"client_ids": open browser windows, "since": join time}}
         self._members: dict[str, dict[str, dict]] = collections.defaultdict(dict)
         self._typing: dict[str, dict[str, float]] = collections.defaultdict(dict)
-        for room in (DEFAULT_ROOM, "study", "random"):
-            self._messages[room]
+        self._messages[DEFAULT_ROOM]
 
     # save a message and update who is online
     def add_message(self, msg: dict) -> dict:
@@ -236,6 +247,7 @@ class MarketState:
         self._orders_seen: collections.Counter[str] = collections.Counter()
         self._order_ids: set[str] = set()
         self._symbols: set[str] = {"XYZ"}
+        self._refs: dict[str, dict] = {}
 
     def on_trade(self, t: dict) -> None:
         with self._lock:
@@ -250,6 +262,48 @@ class MarketState:
                 "asks": b.get("asks", []),
                 "timestamp": b.get("timestamp"),
             }
+
+    # a real market price from the live feed
+    def on_price(self, p: dict, now: float | None = None) -> None:
+        price = float(p["price"])
+        if price <= 0:
+            raise ValueError("price must be positive")
+        symbol = str(p["symbol"]).upper()
+        with self._lock:
+            self._symbols.add(symbol)
+            self._refs[symbol] = {
+                "price": price,
+                "source": str(p.get("source", "")),
+                "received": now or time.time(),
+            }
+
+    # the live price, or None when there is none or it is too old
+    def reference_price(self, symbol: str, now: float | None = None) -> float | None:
+        with self._lock:
+            ref = self._refs.get(symbol)
+        if ref is None or (now or time.time()) - ref["received"] > FEED_STALE_AFTER:
+            return None
+        return ref["price"]
+
+    def feed(self, now: float | None = None) -> dict:
+        now = now or time.time()
+        with self._lock:
+            refs = sorted(self._refs.items())
+        symbols = []
+        for symbol, ref in refs:
+            age = now - ref["received"]
+            symbols.append({
+                "symbol": symbol,
+                "price": ref["price"],
+                "source": ref["source"],
+                "age_seconds": round(age, 1),
+                "live": age <= FEED_STALE_AFTER,
+            })
+        return {
+            "live": any(s["live"] for s in symbols),
+            "stale_after_seconds": FEED_STALE_AFTER,
+            "symbols": symbols,
+        }
 
     # True if the order is new
     def on_order(self, o: dict) -> bool:
@@ -295,6 +349,7 @@ class MarketState:
             trades = list(self._trades.get(symbol, ()))
             orders = self._orders_seen.get(symbol, 0)
             book = self._books.get(symbol, {"bids": [], "asks": []})
+            ref = self._refs.get(symbol)
 
         result = {
             "symbol": symbol,
@@ -311,6 +366,15 @@ class MarketState:
             "best_bid": book["bids"][0]["price"] if book["bids"] else None,
             "best_ask": book["asks"][0]["price"] if book["asks"] else None,
             "spark": [t["price"] for t in trades[-40:]],
+            "reference": ref["price"] if ref else None,
+            "feed_live": self.reference_price(symbol) is not None,
+            "gap_pct": None,
+            "buys": 0,
+            "sells": 0,
+            "buy_volume": 0.0,
+            "sell_volume": 0.0,
+            "buyers": 0,
+            "sellers": 0,
         }
         if trades:
             prices = [t["price"] for t in trades]
@@ -331,6 +395,20 @@ class MarketState:
                 change_pct=change_pct,
                 volume=volume,
                 vwap=round(money_traded / volume, 4),
+            )
+            if ref:
+                result["gap_pct"] = round((last_price - ref["price"]) / ref["price"] * 100, 3)
+
+            # who is pushing: a trade counts as a buy when the buyer's order started it
+            buys = [t for t in trades if t.get("aggressor") == "BUY"]
+            sells = [t for t in trades if t.get("aggressor") == "SELL"]
+            result.update(
+                buys=len(buys),
+                sells=len(sells),
+                buy_volume=round(sum(t["price"] * t["quantity"] for t in buys), 2),
+                sell_volume=round(sum(t["price"] * t["quantity"] for t in sells), 2),
+                buyers=len({t.get("buyer") for t in trades}),
+                sellers=len({t.get("seller") for t in trades}),
             )
         return result
 

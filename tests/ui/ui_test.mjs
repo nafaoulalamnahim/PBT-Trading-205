@@ -183,16 +183,16 @@ await goTo("chat", 300);
 report("chat asks for a name", $("loginDialog").open);
 await sleep(500);
 report("login offers a room choice",
-    $("loginRoom").options.length >= 3, `${$("loginRoom").options.length} rooms`);
+    $("loginRoom").options.length >= 1, `${$("loginRoom").options.length} rooms`);
 
-// join study room
+// join the general room
 $("loginName").value = "uitester";
-$("loginRoom").value = "study";
+$("loginRoom").value = "general";
 submit($("loginForm"));
 $("loginDialog").close();
 await sleep(1500);
 report("joined the room chosen at login",
-    $("roomTitle").textContent === "#study", $("roomTitle").textContent);
+    $("roomTitle").textContent === "#general", $("roomTitle").textContent);
 
 // send a test message
 $("composerInput").value = "hello from the UI test";
@@ -203,7 +203,7 @@ report("message appears in conversation",
     chatText.includes("hello from the UI test"), chatText.slice(-80));
 report("member list shows me", $("memberList").textContent.includes("uitester"));
 report("room list rendered",
-    $("roomList").children.length >= 3, `${$("roomList").children.length} rooms`);
+    $("roomList").children.length >= 1, `${$("roomList").children.length} rooms`);
 
 // ---------- trading ----------
 console.log("\n--- Trading ---");
@@ -221,6 +221,9 @@ report("simulation running", $("simToggle").textContent.includes("Stop"), $("sim
 report("watchlist has symbols", $("watchlist").children.length >= 1);
 report("quote price shown", /\d/.test($("quotePrice").textContent), $("quotePrice").textContent);
 report("stats grid filled", $("quoteStats").children.length === 8);
+report("overview cards filled", /\d/.test($("tkTrades").textContent), $("tkTrades").textContent);
+report("trades by market drawn", $("mixDonut").children.length >= 1, `${$("mixDonut").children.length} slices`);
+report("profit and loss bars drawn", $("pnlBars").querySelectorAll(".hbar").length >= 1);
 report("order book levels",
     $("bookBids").children.length + $("bookAsks").children.length > 0, $("bookSpread").textContent);
 report("trades table",

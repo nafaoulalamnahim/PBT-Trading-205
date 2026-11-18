@@ -116,7 +116,7 @@ def build_spec() -> dict:
                 "username": STRING,
                 "side": {"type": "string", "enum": ["BUY", "SELL"]},
                 "price": NUMBER,
-                "quantity": {"type": "integer", "enum": [100]},
+                "quantity": {"type": "integer", "minimum": 1, "default": 100},
                 "symbol": STRING,
             },
             ["username", "side", "price"],
@@ -169,6 +169,60 @@ def build_spec() -> dict:
                 "best_ask": NUMBER,
                 "orders_received": INTEGER,
                 "spark": {"type": "array", "items": NUMBER},
+                "reference": NUMBER,
+                "feed_live": BOOLEAN,
+                "gap_pct": NUMBER,
+                "buys": INTEGER,
+                "sells": INTEGER,
+                "buy_volume": NUMBER,
+                "sell_volume": NUMBER,
+                "buyers": INTEGER,
+                "sellers": INTEGER,
+            }
+        ),
+        "Account": _object(
+            {
+                "enabled": BOOLEAN,
+                "trader": STRING,
+                "starting_cash": NUMBER,
+                "cash": NUMBER,
+                "reserved": NUMBER,
+                "available": NUMBER,
+                "holdings_value": NUMBER,
+                "equity": NUMBER,
+                "pnl": NUMBER,
+                "positions": {
+                    "type": "array",
+                    "items": _object(
+                        {
+                            "symbol": STRING,
+                            "quantity": INTEGER,
+                            "reserved": INTEGER,
+                            "sellable": INTEGER,
+                            "last": NUMBER,
+                            "value": NUMBER,
+                        }
+                    ),
+                },
+                "open_orders": {"type": "array", "items": _ref("Order")},
+            }
+        ),
+        "Feed": _object(
+            {
+                "live": BOOLEAN,
+                "stale_after_seconds": NUMBER,
+                "symbols": {
+                    "type": "array",
+                    "items": _object(
+                        {
+                            "symbol": STRING,
+                            "price": NUMBER,
+                            "source": STRING,
+                            "age_seconds": NUMBER,
+                            "live": BOOLEAN,
+                        }
+                    ),
+                },
             }
         ),
         "Level": _object({"price": NUMBER, "quantity": INTEGER}),
@@ -218,6 +272,7 @@ def build_spec() -> dict:
                 "interval_seconds": NUMBER,
                 "orders_sent": INTEGER,
                 "traders": {"type": "array", "items": STRING},
+                "price_source": {"type": "object", "additionalProperties": STRING},
             }
         ),
         "SimulationUpdate": _object(
@@ -539,6 +594,16 @@ def build_spec() -> dict:
                 ],
             )
         },
+        "/trading/feed": {
+            "get": _operation(
+                "Trading",
+                "Live price feed status",
+                {"200": _response("Feed", _ref("Feed"))},
+                description="Real market prices arrive on prices.<symbol>. A price older "
+                "than stale_after_seconds is ignored and the simulator falls back to a "
+                "random walk.",
+            )
+        },
         "/trading/orders": {
             "post": _operation(
                 "Trading",
@@ -556,6 +621,32 @@ def build_spec() -> dict:
                 description="Returns 202 Accepted, not 201: the order is handed to the "
                 "exchange process through RabbitMQ and matched there. Watch "
                 "/trading/symbols/{symbol}/trades for the result.",
+            )
+        },
+        "/trading/orders/{order_id}": {
+            "delete": _operation(
+                "Trading",
+                "Cancel one of your waiting orders",
+                {
+                    "202": _response(
+                        "Accepted - published to cancel.<symbol>; the exchange removes "
+                        "the order and answers on cancelled.<symbol>",
+                        _object({"order": _ref("Order"), "status": STRING}),
+                    ),
+                    "404": ERROR_RESPONSE,
+                    "503": ERROR_RESPONSE,
+                },
+                params=[_path("order_id", "Order id returned when the order was placed")],
+            )
+        },
+        "/trading/account": {
+            "get": _operation(
+                "Trading",
+                "Your wallet: cash, shares and waiting orders",
+                {"200": _response("Account", _ref("Account"))},
+                description="Every account starts with 20,000 of made-up money. A buy is "
+                "refused with insufficient_funds and a sell with insufficient_shares when "
+                "the account can't cover it. Returns enabled=false when accounts are off.",
             )
         },
         "/trading/portfolios": {

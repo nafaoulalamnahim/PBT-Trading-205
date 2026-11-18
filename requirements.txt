@@ -3,6 +3,8 @@ flask>=3.0,<4
 flask-sqlalchemy>=3.1,<4
 sqlalchemy>=2.0,<2.1
 waitress>=3.0,<4        # production web server for online mode
+websocket-client>=1.6,<2   # live price feed (task2_trading/price_feed.py)
+certifi
 pytest>=8
 pytest-cov>=5
 # only for rebuilding the Word reports / charts (optional):

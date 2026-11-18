@@ -226,6 +226,21 @@ def test_simulator_never_trades_with_itself():
     assert set(BOT_NAMES) == set(BUYERS) | set(SELLERS)
 
 
+# buy and sell pressure: who started each trade, how much, and how many traders
+def test_market_pressure():
+    m = MarketState()
+    assert m.stats("XYZ")["buys"] == 0
+
+    m.on_trade({**trade(10, buyer="amy", seller="bot1", qty=100), "aggressor": "BUY"})
+    m.on_trade({**trade(11, buyer="ben", seller="bot1", qty=50), "aggressor": "BUY"})
+    m.on_trade({**trade(9, buyer="bot2", seller="amy", qty=20), "aggressor": "SELL"})
+
+    s = m.stats("XYZ")
+    assert (s["buys"], s["sells"]) == (2, 1)
+    assert (s["buy_volume"], s["sell_volume"]) == (1550.0, 180.0)
+    assert (s["buyers"], s["sellers"]) == (3, 2)
+
+
 # ================= api docs =================
 
 # every api path in the docs is written correctly

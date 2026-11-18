@@ -1,0 +1,9 @@
+.git
+.venv
+.env
+data
+logs
+__pycache__
+.pytest_cache
+.coverage
+tests/ui/node_modules

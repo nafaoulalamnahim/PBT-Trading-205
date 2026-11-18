@@ -1,0 +1,75 @@
+# runs the whole project on one server:  docker compose up -d --build
+# every program shares RabbitMQ's network, so they all reach it at localhost:5672
+# exactly like on a laptop, and RabbitMQ itself is never open to the internet
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    ports:
+      - "80:80"      # Caddy (redirects to https)
+      - "443:443"    # Caddy (the website)
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  exchange:
+    build: .
+    restart: unless-stopped
+    network_mode: "service:rabbitmq"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    command: python task2_trading/exchange.py localhost:5672
+
+  feed:
+    build: .
+    restart: unless-stopped
+    network_mode: "service:rabbitmq"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    command: python task2_trading/price_feed.py localhost:5672
+
+  tracker:
+    build: .
+    restart: unless-stopped
+    network_mode: "service:rabbitmq"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    command: python task3_contact_tracing/tracker.py localhost:5672
+
+  web:
+    build: .
+    restart: unless-stopped
+    network_mode: "service:rabbitmq"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      PBT205_INVITE_CODE: ${PBT205_INVITE_CODE:-}
+    volumes:
+      - appdata:/app/data
+    command: python web/app.py localhost:5672 --port 8000 --public
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: "service:rabbitmq"
+    depends_on:
+      - web
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in the .env file}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  rabbitmq:
+  appdata:
+  caddy:

@@ -1,0 +1,5 @@
+# https in front of the website; Caddy gets and renews the certificate by itself
+{$SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8000
+}
