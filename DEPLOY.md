@@ -3,7 +3,7 @@
 The server runs six containers: RabbitMQ, the exchange, the live price feed,
 the contact tracker, the website and Caddy (which adds https).
 
-## 1. What I used
+## 1. What we used
 
 - An Oracle Cloud account with **Sydney** as the home region.
 - One Always Free instance: Ubuntu 24.04, shape `VM.Standard.E2.1.Micro`, 1 OCPU, 1 GB,
