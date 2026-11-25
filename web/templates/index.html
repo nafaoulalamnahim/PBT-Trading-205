@@ -146,6 +146,11 @@
       <a href="#/team" data-view="team" class="nav-link ex-team"><svg class="ico">
           <use href="#i-team" />
         </svg>Team</a>
+      {% if current_user and is_admin %}
+      <a href="#/admin" data-view="admin" class="nav-link"><svg class="ico">
+          <use href="#i-team" />
+        </svg>Admin<span class="nav-tag count" id="navPending" hidden></span></a>
+      {% endif %}
 
       <div class="rail-spacer"></div>
       <a href="/api/docs" target="_blank" rel="noopener" class="nav-link small"><svg class="ico">
@@ -394,27 +399,44 @@
             <b>latest price XYZ Corp traded at</b>, for several stocks. Orders placed here are matched by
             <code>exchange.py</code>, exactly like orders from <code>sendOrder.py</code>.</span><span
             class="brief-topics"><code>orders.&lt;SYM&gt;</code> → <code>trades.&lt;SYM&gt;</code></span></p>
+        <div class="trade-hello">
+          <div>
+            <h2 id="hGreeting">Welcome</h2>
+            <p class="hint">Live prices from Binance. Play money only.</p>
+          </div>
+          <div class="hello-chips">
+            <span class="chip feed-pill" id="tkFeed">–</span>
+            <a class="chip" id="hCash" href="#/trading" hidden>Cash –</a>
+            <span class="chip round-chip" id="hRound" hidden></span>
+          </div>
+        </div>
         <div class="kpis trade-kpis">
           <div class="kpi">
-            <span class="kpi-label">Traded value</span>
-            <span class="kpi-value" id="tkValue">–</span>
-            <span class="kpi-foot">price × shares, all markets</span>
+            <span class="kpi-label">Account value</span>
+            <span class="kpi-value" id="tkEquity">–</span>
+            <span class="kpi-foot" id="tkPnlFoot">sign in to get a wallet</span>
           </div>
           <div class="kpi">
-            <span class="kpi-label">Trades</span>
-            <span class="kpi-value" id="tkTrades">–</span>
-            <span class="kpi-foot" id="tkTradesFoot">no trades yet</span>
+            <span class="kpi-label">Cash to spend</span>
+            <span class="kpi-value" id="tkCash">–</span>
+            <span class="kpi-foot" id="tkCashFoot"></span>
           </div>
           <div class="kpi">
-            <span class="kpi-label">Live price feed</span>
-            <span class="kpi-value" id="tkFeed">–</span>
-            <span class="kpi-foot" id="tkFeedFoot">waiting for prices</span>
+            <span class="kpi-label">In the market</span>
+            <span class="kpi-value" id="tkHeld">–</span>
+            <span class="kpi-foot" id="tkHeldFoot"></span>
           </div>
           <div class="kpi">
-            <span class="kpi-label">Your profit / loss</span>
-            <span class="kpi-value" id="tkPnl">–</span>
-            <span class="kpi-foot" id="tkPnlFoot">place an order to start</span>
+            <span class="kpi-label">Your rank</span>
+            <span class="kpi-value" id="tkRank">–</span>
+            <span class="kpi-foot" id="tkRankFoot"></span>
           </div>
+        </div>
+        <ul id="watchlist" class="market-cards"></ul>
+        <div class="market-bar">
+          <p class="hint"><b id="tkTrades">–</b> trades · <b id="tkValue">–</b> traded · <span id="tkTradesFoot">no trades yet</span></p>
+          <p class="hint" id="simStatus">Automated traders place orders so you can watch a live market.</p>
+          <button class="btn admin-only" id="simToggle" type="button">Start market simulation</button>
         </div>
         <div class="panel compete" id="competePanel" hidden>
           <div class="compete-top">
@@ -431,18 +453,7 @@
           <ol class="leaders" id="cLeaders"></ol>
           <p class="hint compete-hold" id="cHold" hidden></p>
         </div>
-        <div class="trading-layout">
-          <aside class="panel watchlist">
-            <div class="panel-head">
-              <h2>Markets</h2>
-            </div>
-            <ul id="watchlist" class="watch-list"></ul>
-            <div class="sim">
-              <button class="btn admin-only" id="simToggle" type="button">Start market simulation</button>
-              <p class="hint" id="simStatus">Automated traders place orders so you can watch a live market.</p>
-            </div>
-          </aside>
-
+        <div class="trading-layout two">
           <div class="trade-main">
             <div class="panel quote">
               <div class="quote-head">
@@ -660,6 +671,65 @@
             </summary>
             <svg id="graph" viewBox="0 0 520 300" role="img" aria-label="Network of contacts"></svg>
           </details>
+        </div>
+      </section>
+
+      <!-- Admin -->
+      <section class="view" id="view-admin" hidden>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-label">Accounts</span><span class="kpi-value" id="adAccounts">–</span>
+            <span class="kpi-foot" id="adAccountsFoot"></span></div>
+          <div class="kpi"><span class="kpi-label">Online now</span><span class="kpi-value" id="adOnline">–</span>
+            <span class="kpi-foot">active in the last minute</span></div>
+          <div class="kpi"><span class="kpi-label">Waiting for approval</span><span class="kpi-value" id="adPending">–</span>
+            <span class="kpi-foot" id="adPendingFoot"></span></div>
+          <div class="kpi"><span class="kpi-label">New accounts</span><span class="kpi-value" id="adApproval">–</span>
+            <span class="kpi-foot"><button class="btn small" id="adApprovalToggle" type="button"></button></span></div>
+        </div>
+        <div class="panel" id="adPendingPanel" hidden>
+          <div class="panel-head">
+            <h2>Waiting for your approval</h2>
+          </div>
+          <div id="adPendingList"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>People</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Joined</th>
+                  <th>Last sign-in</th>
+                  <th class="num">Orders</th>
+                  <th class="num">Trades</th>
+                  <th class="num">Messages</th>
+                  <th class="num">Account value</th>
+                  <th class="num">Profit / loss</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="adUsers"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="admin-two">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Chat rooms</h2>
+            </div>
+            <div id="adRooms"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>What people are doing</h2>
+            </div>
+            <ul class="admin-feed" id="adFeed"></ul>
+          </div>
         </div>
       </section>
 

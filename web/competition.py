@@ -121,4 +121,4 @@ class Competition:
                 last = self._last
                 info = {k: v for k, v in last.items() if k not in ("leaderboard", "hold")}
                 return dict(base, state="ended", round=info, leaderboard=last["leaderboard"], hold=last["hold"])
-            return dict(base, state="idle", round=None, leaderboard=[], hold=None)
+            return dict(base, state="idle", round=None, leaderboard=self._ranked(rows, {}), hold=None)

@@ -94,6 +94,8 @@ class User(db.Model):
     last_login: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     # when the trading wallet was (re)started; trades before this don't count
     funded_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # active, pending (waiting for an admin) or blocked
+    status: Mapped[Optional[str]] = mapped_column(String(10), default="active", nullable=True)
 
     # the details safe to send to the browser
     def public(self) -> dict:
@@ -106,6 +108,12 @@ class User(db.Model):
 
 
 # private rooms are groups: only members can see them
+class Setting(db.Model):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(64), default="")
+
+
 class CompetitionRound(db.Model):
     __tablename__ = "competition_rounds"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -154,6 +162,7 @@ class TeamMember(SerializerMixin, db.Model):
 ADDED_COLUMNS = [
     ("team_members", "username", "VARCHAR(32) DEFAULT ''"),
     ("users", "funded_at", "FLOAT"),
+    ("users", "status", "VARCHAR(10) DEFAULT 'active'"),
 ]
 
 

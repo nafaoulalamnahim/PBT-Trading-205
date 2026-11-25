@@ -142,10 +142,13 @@ function renderCards(symbols) {
 
     const live = symbols.filter((s) => s.feed_live).map((s) => s.symbol);
     const known = symbols.some((s) => s.reference !== null && s.reference !== undefined);
-    $("tkFeed").textContent = live.length ? "Live" : known ? "Offline" : "–";
-    $("tkFeed").className = `kpi-value ${live.length ? "up" : known ? "down" : ""}`;
-    $("tkFeedFoot").textContent = live.length ? `${live.join(", ")} from Binance`
+    $("tkFeed").textContent = live.length ? "Feed live" : known ? "Feed offline" : "Waiting for prices";
+    $("tkFeed").className = `chip feed-pill ${live.length ? "up" : known ? "down" : ""}`;
+    $("tkFeed").title = live.length ? `${live.join(", ")} from Binance`
         : known ? "the bots use simulated prices" : "waiting for prices";
+    const hour = new Date().getHours();
+    const who = $("tTrader").readOnly ? `, ${$("tTrader").value}` : "";
+    $("hGreeting").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${who}`;
 }
 
 // donut: each market's share of all trades
@@ -188,9 +191,9 @@ async function refreshTraders() {
     const me = $("tTrader").value.trim();
     const mine = traders.find((t) => t.trader === me);
     if (!acct) {
-        $("tkPnl").textContent = mine ? pnl(mine.total_pnl) : "–";
-        $("tkPnl").className = `kpi-value ${mine ? trend(mine.total_pnl) : ""}`;
-        $("tkPnlFoot").textContent = mine ? `realised ${pnl(mine.realised)} · open ${pnl(mine.unrealised)}`
+        $("tkEquity").textContent = mine ? pnl(mine.total_pnl) : "–";
+        $("tkEquity").className = `kpi-value ${mine ? trend(mine.total_pnl) : ""}`;
+        $("tkPnlFoot").textContent = mine ? `profit or loss · realised ${pnl(mine.realised)} · open ${pnl(mine.unrealised)}`
             : me ? `${me} has not traded yet` : "enter a trader name on the order ticket";
     }
 
@@ -232,9 +235,15 @@ async function refreshAccount() {
     renderCost();
     if (!acct) return;
 
-    $("tkPnl").textContent = pnl(acct.pnl);
-    $("tkPnl").className = `kpi-value ${trend(acct.pnl)}`;
-    $("tkPnlFoot").textContent = `account value ${cash(acct.equity)} · started with ${cash(acct.starting_cash)}`;
+    $("tkEquity").textContent = cash(acct.equity);
+    $("tkEquity").className = "kpi-value";
+    $("tkPnlFoot").replaceChildren(el("span", { class: trend(acct.pnl), text: pnl(acct.pnl) }), ` since you started with ${cash(acct.starting_cash)}`);
+    $("tkCash").textContent = cash(acct.available);
+    $("tkCashFoot").textContent = acct.reserved ? `${cash(acct.reserved)} held by waiting orders` : "nothing held by waiting orders";
+    $("tkHeld").textContent = cash(acct.holdings_value);
+    $("tkHeldFoot").textContent = `${acct.positions.length} ${acct.positions.length === 1 ? "holding" : "holdings"}`;
+    $("hCash").hidden = false;
+    $("hCash").textContent = `Cash ${cash(acct.available)}`;
 
     const rows = [["Cash available", cash(acct.available)], ["Held by waiting orders", cash(acct.reserved)],
         ["Shares value", cash(acct.holdings_value)], ["Account value", cash(acct.equity)]];
@@ -284,6 +293,13 @@ function renderCompetition(c) {
     roundState = c.state;
 
     $("competePanel").classList.toggle("running", running);
+    const mine = board.find((r) => r.trader === c.me);
+    $("tkRank").textContent = mine ? `${mine.rank} of ${board.length}` : "–";
+    const ahead = mine && mine.rank > 1 ? board.find((r) => r.rank === mine.rank - 1) : null;
+    $("tkRankFoot").textContent = !mine ? "open the wallet to join the board"
+        : ahead ? (ahead.equity > mine.equity ? `${cash(ahead.equity - mine.equity)} behind ${ahead.trader}` : `level with ${ahead.trader}`) : board.length > 1 ? "you are in front" : "nobody else yet";
+    $("hRound").hidden = !running;
+    if (running) $("hRound").textContent = `Round ${clock(c.round.remaining)}`;
     $("cStart").hidden = running;
     $("cClock").hidden = !running;
     if (running) {
@@ -295,11 +311,11 @@ function renderCompetition(c) {
             ? `Round ${c.round.id} finished at ${time(c.round.ended_at)}. ${board[0].trader} won. Trading carries on as normal until the next round.`
             : `Round ${c.round.id} finished with no players.`;
     } else {
-        $("cStatus").textContent = `Everyone starts a round with ${cash(c.starting_cash)}. The highest account value when the clock stops wins.${document.body.dataset.admin ? "" : " An admin starts the round."}`;
+        $("cStatus").textContent = `Standings right now. Everyone starts a round with ${cash(c.starting_cash)}. The highest account value when the clock stops wins.${document.body.dataset.admin ? "" : " An admin starts the round."}`;
     }
     if (Date.now() > armedUntil) $("cStartBtn").textContent = c.state === "ended" ? "Start a new round" : "Start round";
 
-    $("cLeaders").replaceChildren(...board.map((r) => el("li", { class: `leader${r.trader === c.me ? " me" : ""}${!running && r.rank === 1 ? " winner" : ""}` },
+    $("cLeaders").replaceChildren(...board.map((r) => el("li", { class: `leader${r.trader === c.me ? " me" : ""}${c.state === "ended" && r.rank === 1 ? " winner" : ""}` },
         el("span", { class: "leader-rank", text: String(r.rank) }),
         el("span", { class: "leader-name" }, r.trader, r.trader === c.me ? el("span", { class: "leader-you", text: "you" }) : ""),
         el("span", { class: "leader-trades", text: `${int(r.trades)} ${r.trades === 1 ? "trade" : "trades"}` }),
@@ -711,6 +727,7 @@ function wire() {
             toast(running ? "Market simulation stopped" : `Market simulation started on ${symbol}`);
         } catch (err) { toast(err.message, true); }
     });
+    $("hCash").addEventListener("click", (e) => { e.preventDefault(); $("walletPanel").scrollIntoView({ behavior: "smooth", block: "center" }); });
     $("cStartBtn").addEventListener("click", startRound);
     $("cLengths").addEventListener("click", (e) => {
         const b = e.target.closest("button");

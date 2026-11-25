@@ -11,6 +11,7 @@ import * as trading from "./trading.js";
 import * as tracing from "./tracing.js";
 import * as records from "./records.js";
 import * as team from "./team.js";
+import * as admin from "./admin.js";
 
 const VIEWS = {
     overview: { module: overview, title: "System map", sub: "Live traffic across all three exchanges" },
@@ -19,6 +20,7 @@ const VIEWS = {
     tracing: { module: tracing, title: "Contact tracing", sub: "Prototype 3" },
     records: { module: records, title: "Records", sub: "History saved to the database" },
     team: { module: team, title: "Team", sub: "Group members and contact details" },
+    admin: { module: admin, title: "Admin", sub: "Who has joined and what they are doing" },
 };
 
 let current = null;
@@ -27,7 +29,7 @@ let current = null;
 function route() {
     // No "#..." in the address yet? Start on Prototype 1 (Chat).
     const name = (location.hash.replace(/^#\/?/, "") || "chat").split("/")[0];
-    const target = VIEWS[name] ? name : "chat";
+    const target = VIEWS[name] && (name !== "admin" || $("navPending")) ? name : "chat";
     if (target === current) return;
     if (current) {
         VIEWS[current].module.unmount();

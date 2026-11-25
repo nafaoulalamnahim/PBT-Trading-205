@@ -155,6 +155,8 @@ The server keeps its settings in `~/pbt205/.env`. It holds three values:
 - `PBT205_INVITE_CODE`, the code a new user needs to register
 - `PBT205_ADMINS`, the usernames who are admins, separated by commas (for example `nahim,akkhan`). If it is empty, the first account ever registered is the admin
 
+An admin also gets an Admin page in the menu. It lists every account, who is online, what people are doing and the chat rooms. From there an admin approves or blocks new accounts, switches approval on or off, and deletes rooms. On the online site new accounts wait for approval until that is switched off.
+
 Only an admin can create chat rooms, delete records, start or stop the simulations, start a trading round and edit the Team page. Everyone else can still trade, chat and view every page.
 
 The file is not in git and is never copied from the Mac. To change the invite code on the server:

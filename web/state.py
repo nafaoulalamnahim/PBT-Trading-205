@@ -235,6 +235,12 @@ class ChatState:
                 })
             return result
 
+    def remove_room(self, room: str) -> None:
+        with self._lock:
+            self._messages.pop(room, None)
+            self._members.pop(room, None)
+            self._typing.pop(room, None)
+
     def has_room(self, room: str) -> bool:
         with self._lock:
             return room in self._messages

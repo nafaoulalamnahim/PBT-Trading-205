@@ -356,3 +356,59 @@ def test_unknown_room_is_refused(tmp_path, monkeypatch):
     names = [r["name"] for r in amy.get("/api/v1/chat/rooms").get_json()["rooms"]]
     assert names == ["general"]
     app.config["shutdown"]()
+
+
+# ---------- admin panel and approval ----------
+
+
+def test_admin_panel_lists_people_and_what_they_do(tmp_path, monkeypatch):
+    app, amy, bob = two_users(tmp_path, monkeypatch)
+    place(bob, qty=2, price=10.0)
+    bob.post("/api/v1/chat/rooms/general/messages", json={"text": "hello all"})
+    panel = amy.get("/api/v1/admin").get_json()
+    people = {u["username"]: u for u in panel["users"]}
+    assert (people["amy"]["role"], people["bob"]["role"]) == ("admin", "member")
+    assert (people["bob"]["status"], people["bob"]["orders"], people["bob"]["online"]) == ("active", 1, True)
+    assert any(a["username"] == "bob" and "buy order" in a["text"] for a in panel["activity"])
+    assert refused(bob.get("/api/v1/admin"))
+    app.config["shutdown"]()
+
+
+def test_new_accounts_wait_for_approval(tmp_path, monkeypatch):
+    app, amy, bob = two_users(tmp_path, monkeypatch)
+    assert amy.put("/api/v1/admin/settings", json={"approval": True}).status_code == 200
+    cat = app.test_client()
+    cat.post("/api/v1/auth/register", json={"username": "cat", "password": "pass-word-99"})
+
+    reply = place(cat, qty=1, price=10.0)
+    assert (reply.status_code, reply.get_json()["error"]["code"]) == (403, "account_pending")
+    page = cat.get("/")
+    assert page.status_code == 403 and b"waiting for an admin" in page.data
+    assert place(bob, qty=1, price=10.0).status_code == 202  # accounts from before are not affected
+
+    assert refused(bob.put("/api/v1/admin/users/cat", json={"status": "active"}))
+    assert amy.put("/api/v1/admin/users/cat", json={"status": "active"}).status_code == 200
+    assert place(cat, qty=1, price=10.0).status_code == 202
+    app.config["shutdown"]()
+
+
+def test_admin_can_block_and_unblock(tmp_path, monkeypatch):
+    app, amy, bob = two_users(tmp_path, monkeypatch)
+    assert amy.put("/api/v1/admin/users/bob", json={"status": "blocked"}).status_code == 200
+    assert place(bob, qty=1, price=10.0).get_json()["error"]["code"] == "account_blocked"
+    assert amy.put("/api/v1/admin/users/bob", json={"status": "active"}).status_code == 200
+    assert place(bob, qty=1, price=10.0).status_code == 202
+    assert amy.put("/api/v1/admin/users/amy", json={"status": "blocked"}).status_code == 400
+    assert amy.put("/api/v1/admin/users/nobody", json={"status": "blocked"}).status_code == 404
+    app.config["shutdown"]()
+
+
+def test_admin_deletes_a_room(tmp_path, monkeypatch):
+    app, amy, bob = two_users(tmp_path, monkeypatch)
+    amy.post("/api/v1/chat/rooms", json={"name": "junk"})
+    assert refused(bob.delete("/api/v1/chat/rooms/junk"))
+    assert amy.delete("/api/v1/chat/rooms/junk").status_code == 204
+    assert [r["name"] for r in amy.get("/api/v1/chat/rooms").get_json()["rooms"]] == ["general"]
+    assert amy.delete("/api/v1/chat/rooms/general").status_code == 400
+    assert amy.delete("/api/v1/chat/rooms/junk").status_code == 404
+    app.config["shutdown"]()

@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import (
+    render_template_string,
     Flask,
     Response,
     g,
@@ -43,6 +44,7 @@ from common.mq import (
     Subscriber,
 )
 from task1_chat.chat_core import (
+    DEFAULT_ROOM,
     EXCHANGE as CHAT_EXCHANGE,
     make_message,
     parse_message,
@@ -72,7 +74,10 @@ from web.models import (
     RECORD_KINDS,
     ensure_columns,
     ChatRoom,
+    ChatMessage,
     CompetitionRound,
+    Order,
+    Setting,
     RoomMember,
     TeamMember,
     Trade,
@@ -216,6 +221,23 @@ def invite_code() -> str:
 
 
 # ---------- the app ----------
+WAITING = {
+    "pending": "Your account is waiting for an admin to approve it. This page refreshes by itself.",
+    "blocked": "An admin has blocked this account.",
+}
+
+WAITING_PAGE = """<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="10">
+<title>Waiting for approval - PBT205 Prototypes</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}"></head>
+<body class="auth-body"><main class="panel waiting-card">
+<h1>Hello {{ name }}</h1><p>{{ message }}</p>
+<form method="post" action="{{ url_for('auth.logout_submit') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Sign out</button></form>
+</main></body></html>"""
+
+
 # everything lives inside create_app() so each app (real or test) has its own state
 
 def create_app(
@@ -335,6 +357,16 @@ def create_app(
             if origin and urlparse(origin).netloc != request.host:
                 return jsonify(error={"code": "forbidden", "message": "cross-site request blocked"}), 403
         g.user = auth.load_user()
+        if g.user:
+            last_seen[g.user.username] = time.time()
+            status = g.user.status or "active"
+            if status != "active" and not is_admin(g.user):
+                if path.startswith(("/static/", "/api/v1/auth/")) or path == "/logout":
+                    return None
+                if path.startswith("/api/"):
+                    return jsonify(error={"code": f"account_{status}", "message": WAITING[status]}), 403
+                return render_template_string(WAITING_PAGE, message=WAITING[status],
+                                              name=g.user.username, csrf=auth.csrf_token()), 403
         if g.user or not app.config["LOGIN_REQUIRED"]:
             return None
         if path in auth.PUBLIC_PATHS or path.startswith("/static/"):
@@ -345,6 +377,21 @@ def create_app(
         if request.query_string:
             target = request.full_path.rstrip("?")
         return redirect(url_for("auth.login_page", next=target))
+
+    last_seen: dict[str, float] = {}
+
+    # must an admin approve each new account? on by default when the site is online
+    def approval_on() -> bool:
+        row = db.session.get(Setting, "approval")
+        return public if row is None else row.value == "1"
+
+    def new_user_status(username: str) -> str:
+        first = db.session.execute(select(func.count(User.id))).scalar() == 0
+        if first or username.lower() in admin_names or not approval_on():
+            return "active"
+        return "pending"
+
+    app.config["NEW_USER_STATUS"] = new_user_status
 
     def is_admin(user) -> bool:
         if user is None:
@@ -620,6 +667,116 @@ def create_app(
             add_member(name, creator, creator)
         chat.ensure_room(name)
         return jsonify(room={"name": name, "private": True, "members": [creator]}), 201
+
+    @app.delete(f"{API}/chat/rooms/<room>")
+    def delete_room(room):
+        require_admin()
+        room = existing_room(room)
+        if room == DEFAULT_ROOM:
+            raise ApiError(400, "default_room", f"#{DEFAULT_ROOM} cannot be deleted")
+        recorder.flush()
+        db.session.execute(delete(ChatMessage).where(ChatMessage.room == room))
+        db.session.execute(delete(RoomMember).where(RoomMember.room == room))
+        db.session.execute(delete(ChatRoom).where(ChatRoom.name == room))
+        db.session.commit()
+        chat.remove_room(room)
+        return "", 204
+
+    # ---- admin panel ----
+
+    def admin_user(username: str) -> User:
+        user = auth.find_user(username)
+        if user is None:
+            raise ApiError(404, "unknown_user", f"there is no account called {username}")
+        return user
+
+    def counts(column, *where) -> dict:
+        statement = select(column, func.count()).group_by(column)
+        for condition in where:
+            statement = statement.where(condition)
+        return {name: number for name, number in db.session.execute(statement)}
+
+    @app.get(f"{API}/admin")
+    def admin_overview():
+        if not g.get("user"):
+            return jsonify(enabled=False)
+        require_admin()
+        recorder.flush()
+        now = time.time()
+        orders = counts(Order.username)
+        messages = counts(ChatMessage.username, ChatMessage.type == "message")
+        bought, sold = counts(Trade.buyer), counts(Trade.seller)
+        users = []
+        for user in db.session.execute(select(User).order_by(User.created_at)).scalars():
+            name = user.username
+            if not wallets.has(name):
+                open_wallet(user)
+            wallet = wallets.summary(name, value_price)
+            users.append(dict(
+                user.public(),
+                role="admin" if is_admin(user) else "member",
+                status=user.status or "active",
+                online=now - last_seen.get(name, 0) < 60,
+                last_seen=last_seen.get(name),
+                equity=wallet["equity"], pnl=wallet["pnl"], open_orders=len(wallet["open_orders"]),
+                orders=orders.get(name, 0), trades=bought.get(name, 0) + sold.get(name, 0),
+                messages=messages.get(name, 0),
+            ))
+        names = {user["username"] for user in users}
+
+        private = {name for (name,) in db.session.execute(select(ChatRoom.name).where(ChatRoom.private))}
+        rooms = [dict(room, private=room["name"] in private, default=room["name"] == DEFAULT_ROOM)
+                 for room in chat.rooms()]
+
+        activity = []
+        for user in users:
+            activity.append({"timestamp": user["created_at"], "username": user["username"], "kind": "account",
+                             "text": "created an account"})
+            if user["last_login"]:
+                activity.append({"timestamp": user["last_login"], "username": user["username"], "kind": "account",
+                                 "text": "signed in"})
+        recent_orders = select(Order).where(Order.username.in_(names)).order_by(Order.timestamp.desc()).limit(40)
+        for o in db.session.execute(recent_orders).scalars():
+            activity.append({"timestamp": o.timestamp, "username": o.username, "kind": "trading",
+                             "text": f"placed a {o.side.lower()} order: {o.quantity} {o.symbol} at {o.price:,.2f}"})
+        recent_messages = (select(ChatMessage).where(ChatMessage.username.in_(names), ChatMessage.type == "message")
+                           .order_by(ChatMessage.timestamp.desc()).limit(40))
+        for m in db.session.execute(recent_messages).scalars():
+            activity.append({"timestamp": m.timestamp, "username": m.username, "kind": "chat",
+                             "text": f"wrote in #{m.room}: {m.text[:80]}"})
+        activity.sort(key=lambda a: a["timestamp"], reverse=True)
+
+        return jsonify(enabled=True, me=g.user.username, approval=approval_on(),
+                       admins_from_settings=bool(admin_names),
+                       users=users, rooms=rooms, activity=activity[:60])
+
+    @app.put(f"{API}/admin/users/<username>")
+    def admin_set_status(username):
+        require_admin()
+        status = body().get("status")
+        if status not in ("active", "blocked"):
+            raise ApiError(400, "invalid_status", "status must be 'active' or 'blocked'")
+        user = admin_user(username)
+        if is_admin(user):
+            raise ApiError(400, "is_admin", "an admin account cannot be blocked")
+        user.status = status
+        db.session.commit()
+        return jsonify(user=dict(user.public(), status=status))
+
+    @app.put(f"{API}/admin/settings")
+    def admin_settings():
+        require_admin()
+        approval = body().get("approval")
+        if not isinstance(approval, bool):
+            raise ApiError(400, "invalid_setting", "'approval' must be true or false")
+        row = db.session.get(Setting, "approval")
+        if row is None:
+            row = Setting()
+            row.key = "approval"
+            db.session.add(row)
+        row.value = "1" if approval else "0"
+        db.session.commit()
+        return jsonify(approval=approval)
 
     @app.get(f"{API}/users")
     def list_usernames():

@@ -137,6 +137,7 @@ def register_user(username: str | None, password: str | None, confirm: str | Non
     user.username = username
     user.password_hash = generate_password_hash(password, method=HASH_METHOD)
     user.created_at = time.time()
+    user.status = current_app.config.get("NEW_USER_STATUS", lambda name: "active")(username)
     db.session.add(user)
     db.session.commit()
     return user
