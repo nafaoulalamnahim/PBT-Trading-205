@@ -106,6 +106,17 @@ class User(db.Model):
 
 
 # private rooms are groups: only members can see them
+class CompetitionRound(db.Model):
+    __tablename__ = "competition_rounds"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_by: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[float] = mapped_column(Float)
+    ended_at: Mapped[float] = mapped_column(Float)
+    seconds: Mapped[int] = mapped_column(Integer)
+    # the final leaderboard as JSON
+    result: Mapped[str] = mapped_column(Text, default="")
+
+
 class ChatRoom(SerializerMixin, db.Model):
     __tablename__ = "chat_rooms"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

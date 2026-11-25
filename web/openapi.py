@@ -207,6 +207,39 @@ def build_spec() -> dict:
                 "open_orders": {"type": "array", "items": _ref("Order")},
             }
         ),
+        "Competition": _object(
+            {
+                "enabled": BOOLEAN,
+                "me": STRING,
+                "state": {"type": "string", "enum": ["idle", "running", "ended"]},
+                "lengths": {"type": "array", "items": INTEGER},
+                "default_length": INTEGER,
+                "starting_cash": NUMBER,
+                "round": _object(
+                    {
+                        "id": INTEGER,
+                        "started_by": STRING,
+                        "started_at": NUMBER,
+                        "ends_at": NUMBER,
+                        "seconds": INTEGER,
+                        "remaining": NUMBER,
+                    }
+                ),
+                "leaderboard": {
+                    "type": "array",
+                    "items": _object(
+                        {
+                            "rank": INTEGER,
+                            "trader": STRING,
+                            "equity": NUMBER,
+                            "pnl": NUMBER,
+                            "trades": INTEGER,
+                        }
+                    ),
+                },
+                "hold": _object({"symbol": STRING, "start": NUMBER, "now": NUMBER, "pnl": NUMBER}),
+            }
+        ),
         "Feed": _object(
             {
                 "live": BOOLEAN,
@@ -637,6 +670,39 @@ def build_spec() -> dict:
                     "503": ERROR_RESPONSE,
                 },
                 params=[_path("order_id", "Order id returned when the order was placed")],
+            )
+        },
+        "/trading/competition": {
+            "get": _operation(
+                "Trading",
+                "The trading round and its leaderboard",
+                {"200": _response("Competition", _ref("Competition"))},
+                description="state is idle, running or ended. While a round runs the "
+                "leaderboard ranks accounts by value (cash plus shares at the latest price). "
+                "After it ends the final leaderboard is kept until the next round starts.",
+            ),
+            "post": _operation(
+                "Trading",
+                "Start a trading round",
+                {
+                    "201": _response("Started - announced on round.started", _ref("Competition")),
+                    "400": ERROR_RESPONSE,
+                    "409": ERROR_RESPONSE,
+                    "503": ERROR_RESPONSE,
+                },
+                body=_object({"seconds": INTEGER}, example={"seconds": 300}),
+                description="Withdraws every waiting order and puts every account back to "
+                "the starting cash, so everyone starts level. Only one round runs at a "
+                "time: a second start is refused with round_running. The result is "
+                "announced on round.ended.",
+            ),
+        },
+        "/trading/competition/history": {
+            "get": _operation(
+                "Trading",
+                "Results of earlier rounds, newest first",
+                {"200": _response("Rounds", _object({"rounds": {"type": "array", "items": _ref("Competition")}}))},
+                params=[_query("limit", "How many rounds (1-50, default 10)")],
             )
         },
         "/trading/account": {

@@ -15,6 +15,9 @@ let pro = null;
 let fitted = "";
 let acct = null;
 let seenTrades = { sym: "", ids: new Set() };
+let roundLength = 0;
+let roundState = "";
+let armedUntil = 0;
 
 // full name and badge for each market; anything else gets its first letter
 // the Bitcoin symbol: a B with two strokes, tilted, on an orange circle
@@ -249,6 +252,86 @@ async function refreshAccount() {
             ` ${int(o.quantity)} ${o.symbol} @ ${money(o.price)}`),
         el("button", { type: "button", class: "btn small", text: "Cancel", onclick: (e) => cancelOrder(o, e.target) })))
         : [el("p", { class: "empty", text: "No orders are waiting." })]));
+}
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+async function refreshCompetition() {
+    let c = { enabled: false };
+    try { c = await api("/trading/competition"); }
+    catch (e) { if (e.status !== 404) throw e; }
+    $("competePanel").hidden = !c.enabled;
+    if (c.enabled) renderCompetition(c);
+}
+
+function renderCompetition(c) {
+    const running = c.state === "running";
+    const board = c.leaderboard;
+    if (!roundLength) roundLength = c.default_length;
+    if (!$("cLengths").children.length) {
+        $("cLengths").replaceChildren(...c.lengths.map((s) => el("button", { type: "button", "data-s": String(s), text: `${s / 60} min` })));
+    }
+    $("cLengths").querySelectorAll("button").forEach((b) => b.classList.toggle("on", Number(b.dataset.s) === roundLength));
+
+    if (roundState === "running" && c.state === "ended") {
+        toast(board.length ? `Round over. ${board[0].trader} won with ${pnl(board[0].pnl)}` : "Round over");
+        refreshAccount();
+    }
+    if (roundState && roundState !== "running" && running) {
+        toast(`${c.round.started_by} started a ${c.round.seconds / 60} minute round. Everyone is back to ${cash(c.starting_cash)}`);
+        refreshAccount();
+    }
+    roundState = c.state;
+
+    $("competePanel").classList.toggle("running", running);
+    $("cStart").hidden = running;
+    $("cClock").hidden = !running;
+    if (running) {
+        $("cClock").textContent = clock(c.round.remaining);
+        $("cClock").classList.toggle("low", c.round.remaining <= 30);
+        $("cStatus").textContent = `Round ${c.round.id}, started by ${c.round.started_by}. Highest account value when the clock stops wins.`;
+    } else if (c.state === "ended") {
+        $("cStatus").textContent = board.length
+            ? `Round ${c.round.id} finished at ${time(c.round.ended_at)}. ${board[0].trader} won. Trading carries on as normal until the next round.`
+            : `Round ${c.round.id} finished with no players.`;
+    } else {
+        $("cStatus").textContent = `Everyone starts a round with ${cash(c.starting_cash)}. The highest account value when the clock stops wins.${document.body.dataset.admin ? "" : " An admin starts the round."}`;
+    }
+    if (Date.now() > armedUntil) $("cStartBtn").textContent = c.state === "ended" ? "Start a new round" : "Start round";
+
+    $("cLeaders").replaceChildren(...board.map((r) => el("li", { class: `leader${r.trader === c.me ? " me" : ""}${!running && r.rank === 1 ? " winner" : ""}` },
+        el("span", { class: "leader-rank", text: String(r.rank) }),
+        el("span", { class: "leader-name" }, r.trader, r.trader === c.me ? el("span", { class: "leader-you", text: "you" }) : ""),
+        el("span", { class: "leader-trades", text: `${int(r.trades)} ${r.trades === 1 ? "trade" : "trades"}` }),
+        el("span", { class: "num", text: cash(r.equity) }),
+        el("span", { class: `num ${trend(r.pnl)}`, text: pnl(r.pnl) }))));
+
+    $("cHold").hidden = !c.hold;
+    if (c.hold) {
+        $("cHold").replaceChildren("Buying Bitcoin at the start and holding it would have made ",
+            el("span", { class: `num ${trend(c.hold.pnl)}`, text: pnl(c.hold.pnl) }), running ? " so far." : ".");
+    }
+}
+
+async function startRound() {
+    const b = $("cStartBtn");
+    if (Date.now() > armedUntil) {
+        armedUntil = Date.now() + 5000;
+        b.textContent = "Reset everyone and start?";
+        setTimeout(() => { if (Date.now() >= armedUntil) refreshCompetition(); }, 5100);
+        return;
+    }
+    armedUntil = 0;
+    b.disabled = true;
+    try {
+        renderCompetition(await api("/trading/competition", { method: "POST", body: { seconds: roundLength } }));
+        refreshAccount();
+    } catch (err) {
+        toast(err.message, true);
+        refreshCompetition();
+    } finally {
+        b.disabled = false;
+    }
 }
 
 async function cancelOrder(o, button) {
@@ -628,6 +711,13 @@ function wire() {
             toast(running ? "Market simulation stopped" : `Market simulation started on ${symbol}`);
         } catch (err) { toast(err.message, true); }
     });
+    $("cStartBtn").addEventListener("click", startRound);
+    $("cLengths").addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        roundLength = Number(b.dataset.s);
+        $("cLengths").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    });
     $("intervalPick").addEventListener("click", (e) => {
         const b = e.target.closest("button");
         if (!b) return;
@@ -658,7 +748,7 @@ export function mount() {
     wire();
     $("tSymbol").value = symbol;
     stops = [poll(refreshWatchlist, 2000), poll(refreshQuote, 1000), poll(refreshChart, 2000),
-        poll(refreshBook, 1000), poll(refreshTab, 1500), poll(refreshSim, 2000), poll(refreshTraders, 3000), poll(refreshAccount, 1500)];
+        poll(refreshBook, 1000), poll(refreshTab, 1500), poll(refreshSim, 2000), poll(refreshTraders, 3000), poll(refreshAccount, 1500), poll(refreshCompetition, 1000)];
 }
 
 // called when you leave the page - stop updating

@@ -54,7 +54,7 @@ async function enterRoom(next) {
     if (location.hash !== `#/chat/${room}`) history.replaceState(null, "", `#/chat/${room}`);
     if (joined !== room) {
         const err = await presence(room, "join");
-        if (err && err.status === 403) {   // a private group this user isn't in
+        if (err && (err.status === 403 || err.status === 404)) {   // not a member, or no such room
             toast(err.message, true);
             if (room !== "general") enterRoom("general");
             return;

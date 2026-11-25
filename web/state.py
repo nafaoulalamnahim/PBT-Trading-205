@@ -100,6 +100,11 @@ def summarise(exchange: str, key: str, m: dict) -> str:
                     return f"Order {m.get('order_id')} was not in the book"
                 return (f"Cancelled {m.get('username')} {m.get('side')} {m.get('quantity')} "
                         f"{m.get('symbol')} @ {m.get('price')}")
+            if key == "round.started":
+                return f"{m.get('started_by')} started a {int(m.get('seconds', 0)) // 60} minute trading round"
+            if key == "round.ended":
+                board = m.get("leaderboard") or []
+                return f"Round {m.get('id')} ended" + (f", {board[0].get('trader')} won" if board else "")
             if key.startswith("prices."):
                 return f"Live price {m.get('symbol')} {m.get('price')} ({m.get('source')})"
             if key.startswith("book."):
@@ -229,6 +234,10 @@ class ChatState:
                     "last_message": last,
                 })
             return result
+
+    def has_room(self, room: str) -> bool:
+        with self._lock:
+            return room in self._messages
 
     def ensure_room(self, room: str) -> None:
         with self._lock:

@@ -102,7 +102,7 @@ function renderPeople(people) {
         el("span", { class: "grow" }, el("button", { class: "link", type: "button", text: p.person, onclick: () => query(p.person) })),
         el("span", { class: "pos", text: `(${p.x}, ${p.y})` }),
         el("span", { class: "pos", text: `${p.contacts} met`, title: "Contacts logged" }),
-        p.simulated ? el("button", { class: "remove", type: "button", "aria-label": `Remove ${p.person}`, title: "Remove",
+        p.simulated ? el("button", { class: "remove admin-only", type: "button", "aria-label": `Remove ${p.person}`, title: "Remove",
             text: "×", onclick: () => removePerson(p.person) }) : el("span", { class: "pos", title: "Started from the terminal", text: "CLI" })))
         : [el("li", { class: "hint", text: "Nobody on the board. Add someone above, or run person.py in a terminal." })]));
 }

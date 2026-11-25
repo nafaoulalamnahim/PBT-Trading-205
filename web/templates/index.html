@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 
-<body data-user="{{ current_user.username if current_user else '' }}">
+<body data-user="{{ current_user.username if current_user else '' }}" data-admin="{{ '1' if is_admin or not current_user else '' }}">
   <!-- Icons -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-overview" viewBox="0 0 24 24">
@@ -272,7 +272,7 @@
               <h2>Rooms</h2>
             </div>
             <ul id="roomList" class="room-list"></ul>
-            <form id="newRoomForm" class="inline-form">
+            <form id="newRoomForm" class="inline-form admin-only">
               <label for="newRoom" class="sr-only">New room name</label>
               <input id="newRoom" placeholder="New group, e.g. team5" maxlength="32" autocomplete="off">
               <button class="btn" type="submit">Create</button>
@@ -322,7 +322,7 @@
             </form>
             <div id="publicNote" class="public-note" hidden>
               <p><b>#<span id="publicRoomName">general</span> is open to everyone</b> with an account.</p>
-              <p class="hint">To chat with just your group, create a <b>group room</b> (bottom of the Rooms list) and
+              <p class="hint admin-only">To chat with just your group, create a <b>group room</b> (bottom of the Rooms list) and
                 add your members.</p>
             </div>
           </aside>
@@ -380,8 +380,8 @@
             {% endif %}
             <label for="loginRoom">Room to join</label>
             <select id="loginRoom"></select>
-            <label for="loginNewRoom">Or create a new room</label>
-            <input id="loginNewRoom" maxlength="32" placeholder="e.g. project-team" autocomplete="off">
+            <label for="loginNewRoom" class="admin-only">Or create a new room</label>
+            <input id="loginNewRoom" class="admin-only" maxlength="32" placeholder="e.g. project-team" autocomplete="off">
             <p class="field-error" id="loginError"></p>
             <button class="btn primary" type="submit">Join</button>
           </form>
@@ -416,6 +416,21 @@
             <span class="kpi-foot" id="tkPnlFoot">place an order to start</span>
           </div>
         </div>
+        <div class="panel compete" id="competePanel" hidden>
+          <div class="compete-top">
+            <div class="compete-title">
+              <h2>Trading competition</h2>
+              <p class="hint" id="cStatus">Everyone starts a round with the same cash. The highest account value wins.</p>
+            </div>
+            <div class="compete-clock" id="cClock" hidden></div>
+            <div class="compete-start admin-only" id="cStart">
+              <div class="segmented" id="cLengths" role="group" aria-label="Round length"></div>
+              <button class="btn primary" id="cStartBtn" type="button">Start round</button>
+            </div>
+          </div>
+          <ol class="leaders" id="cLeaders"></ol>
+          <p class="hint compete-hold" id="cHold" hidden></p>
+        </div>
         <div class="trading-layout">
           <aside class="panel watchlist">
             <div class="panel-head">
@@ -423,7 +438,7 @@
             </div>
             <ul id="watchlist" class="watch-list"></ul>
             <div class="sim">
-              <button class="btn" id="simToggle" type="button">Start market simulation</button>
+              <button class="btn admin-only" id="simToggle" type="button">Start market simulation</button>
               <p class="hint" id="simStatus">Automated traders place orders so you can watch a live market.</p>
             </div>
           </aside>
@@ -607,7 +622,7 @@
               <div class="panel-head">
                 <h2>People</h2>
               </div>
-              <form id="addPerson" class="add-person">
+              <form id="addPerson" class="add-person admin-only">
                 <label for="pName" class="sr-only">Name</label>
                 <input id="pName" placeholder="Name" required maxlength="32" autocomplete="off">
                 <label for="pSize" class="sr-only">Board size</label>
@@ -661,7 +676,7 @@
             <div id="teamList" class="team-grid"></div>
             <p class="empty" id="teamEmpty" hidden>No members yet. Add everyone in your group with the form.</p>
           </div>
-          <form class="panel team-form" id="teamForm" autocomplete="off">
+          <form class="panel team-form admin-only" id="teamForm" autocomplete="off">
             <div class="panel-head">
               <h2 id="teamFormTitle">Add a member</h2>
             </div>
@@ -730,7 +745,7 @@
               <a class="btn" id="recordExport" href="#" download><svg class="ico">
                   <use href="#i-download" />
                 </svg>Export CSV</a>
-              <button class="btn danger" id="recordClear" type="button"><svg class="ico">
+              <button class="btn danger admin-only" id="recordClear" type="button"><svg class="ico">
                   <use href="#i-trash" />
                 </svg>Clear…</button>
             </div>

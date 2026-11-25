@@ -1,4 +1,4 @@
-# PBT205 Assessment 1 — Group 3 Middleware Prototype Suite
+# PBT205 Group 3: middleware prototype suite and live trading system
 
 Three middleware-based prototypes — **chat**, **trading** and **contact tracing** —
 built on a shared RabbitMQ messaging layer, with a Flask web console, SQLite
@@ -52,8 +52,8 @@ available and no broker is running.
 ```
 python3 -m pytest --cov
 ```
-Expected: 144+ passed with ~89% line coverage (RabbitMQ must be running for the
-integration tests; unit tests pass without it).
+Expected: every test passes. The integration tests need RabbitMQ running and are
+skipped without it; the unit tests pass either way.
 
 ## Third-party code
 The trading chart uses TradingView Lightweight Charts 5.3.0 (Apache License 2.0),

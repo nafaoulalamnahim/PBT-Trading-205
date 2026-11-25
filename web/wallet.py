@@ -128,6 +128,21 @@ class Wallets:
             order = account["orders"].get(str(order_id)) if account else None
             return dict(order) if order else None
 
+    def all_open_orders(self) -> list[tuple[str, dict]]:
+        with self._lock:
+            return [(name, dict(o)) for name, account in self._accounts.items()
+                    for o in account["orders"].values()]
+
+    # every account's value, for the competition leaderboard
+    def standings(self, last_price) -> list[dict]:
+        with self._lock:
+            names = list(self._accounts)
+        rows = []
+        for name in names:
+            s = self.summary(name, last_price)
+            rows.append({"trader": name, "equity": s["equity"], "pnl": s["pnl"]})
+        return rows
+
     # last_price(symbol) -> the price used to value the shares, or None
     def summary(self, username: str, last_price) -> dict:
         with self._lock:

@@ -12,10 +12,12 @@ services:
     volumes:
       - rabbitmq:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # ready only when RabbitMQ accepts connections, so the others don't start too early
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
       timeout: 10s
-      retries: 12
+      retries: 30
+      start_period: 30s
 
   exchange:
     build: .
@@ -53,6 +55,7 @@ services:
         condition: service_healthy
     environment:
       PBT205_INVITE_CODE: ${PBT205_INVITE_CODE:-}
+      PBT205_ADMINS: ${PBT205_ADMINS:-}
     volumes:
       - appdata:/app/data
     command: python web/app.py localhost:5672 --port 8000 --public

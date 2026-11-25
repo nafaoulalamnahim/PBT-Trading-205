@@ -29,7 +29,7 @@ function detail(icon, value, href) {
 // the card for one team member
 function card(m) {
     return el("article", { class: "member-card" },
-        el("div", { class: "card-actions" },
+        el("div", { class: "card-actions admin-only" },
             el("button", { type: "button", title: "Edit", onclick: () => startEdit(m) }, "Edit"),
             el("button", { type: "button", class: "del", title: "Remove", onclick: () => remove(m) }, "Remove")),
         el("div", { class: "head" }, avatar(m.name),

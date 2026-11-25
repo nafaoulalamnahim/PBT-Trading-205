@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -71,6 +72,7 @@ from web.models import (
     RECORD_KINDS,
     ensure_columns,
     ChatRoom,
+    CompetitionRound,
     RoomMember,
     TeamMember,
     Trade,
@@ -81,6 +83,7 @@ from web.openapi import build_spec
 from web.recorder import Recorder, enable_sqlite_wal, load_history
 from web.simulation import ChatSimulator, MarketSimulator, PeopleSimulator
 from web.state import ChatState, MarketState, MessageLog, TracingState
+from web.competition import BENCHMARK, DEFAULT_LENGTH, Competition, CompetitionError
 from web.wallet import WalletError, Wallets
 
 API = "/api/v1"
@@ -223,6 +226,7 @@ def create_app(
     secret: str | None = None,
     public: bool = False,
     invite: str | None = None,
+    admins: str | None = None,
 ) -> Flask:
     if public and not login_required:
         raise ValueError("an online console must keep sign-in switched on")
@@ -238,6 +242,11 @@ def create_app(
         required_invite = invite_code()
     else:
         required_invite = None
+
+    # usernames allowed to change shared things; with none set, the first account is the admin
+    if admins is None:
+        admins = os.environ.get("PBT205_ADMINS", "")
+    admin_names = {name.strip().lower() for name in admins.split(",") if name.strip()}
 
     app.config.update(
         SQLALCHEMY_DATABASE_URI=database_url(database),
@@ -268,6 +277,8 @@ def create_app(
     chat = ChatState()
     market = MarketState()
     wallets = Wallets()
+    competition = Competition(wallets.starting_cash)
+    round_timer = {"timer": None}
     tracing = TracingState(default_size)
     queries = TrackerQueries()
 
@@ -301,6 +312,11 @@ def create_app(
         restored = load_history(chat, market, tracing)
         for user in db.session.execute(select(User)).scalars().all():
             open_wallet(user)
+        last_round = db.session.execute(
+            select(CompetitionRound).order_by(CompetitionRound.id.desc()).limit(1)
+        ).scalar()
+        if last_round is not None:
+            competition.restore(json.loads(last_round.result), last_round.id + 1)
         for (saved_room,) in db.session.execute(select(ChatRoom.name)):
             chat.ensure_room(saved_room)
     recorder = Recorder(app)
@@ -330,11 +346,30 @@ def create_app(
             target = request.full_path.rstrip("?")
         return redirect(url_for("auth.login_page", next=target))
 
+    def is_admin(user) -> bool:
+        if user is None:
+            return False
+        if admin_names:
+            return user.username.lower() in admin_names
+        return user.id == db.session.execute(select(func.min(User.id))).scalar()
+
+    # with accounts switched off (a laptop demo) there is nobody to check
+    def require_admin() -> None:
+        if g.get("user") and not is_admin(g.user):
+            raise ApiError(403, "admin_only", "only an admin can do that")
+
+    def existing_room(room: str) -> str:
+        room = room_name(room)
+        if not chat.has_room(room):
+            raise ApiError(404, "unknown_room", f"#{room} does not exist")
+        return room
+
     @app.context_processor
     def account():
         user = g.get("user")
         return {
             "current_user": user,
+            "is_admin": is_admin(user),
             "csrf": auth.csrf_token() if user else "",
         }
 
@@ -372,6 +407,7 @@ def create_app(
         if key.startswith("trades.") and {"price", "symbol", "quantity"} <= msg.keys():
             market.on_trade(msg)
             record(wallets.on_trade, msg)
+            competition.on_trade(msg)
             record(recorder.trade, msg)
         elif key.startswith("book.") and "symbol" in msg:
             market.on_book(msg)
@@ -405,7 +441,7 @@ def create_app(
         Subscriber(
             endpoint,
             TRADING_EXCHANGE,
-            ["orders.*", "trades.*", "book.*", "prices.*", "cancel.*", "cancelled.*"],
+            ["orders.*", "trades.*", "book.*", "prices.*", "cancel.*", "cancelled.*", "round.*"],
             on_trading,
             name="web-trading",
         ),
@@ -562,6 +598,7 @@ def create_app(
 
     @app.post(f"{API}/chat/rooms")
     def create_room():
+        require_admin()
         data = body()
         name = room_name(data.get("name", ""))
         if not data.get("private"):
@@ -656,7 +693,7 @@ def create_app(
 
     @app.post(f"{API}/chat/rooms/<room>/messages")
     def post_message(room):
-        room = room_name(room)
+        room = existing_room(room)
         require_access(room)
         data = body()
         user, client_id = chat_user(data)
@@ -670,7 +707,7 @@ def create_app(
 
     @app.post(f"{API}/chat/rooms/<room>/presence")
     def presence(room):
-        room = room_name(room)
+        room = existing_room(room)
         require_access(room)
         data = body()
         user, client_id = chat_user(data)
@@ -683,7 +720,7 @@ def create_app(
 
     @app.post(f"{API}/chat/rooms/<room>/typing")
     def typing(room):
-        room = room_name(room)
+        room = existing_room(room)
         require_access(room)
         user, client_id = chat_user(body())
         notice = {"room": room, "username": user, "client_id": client_id, "timestamp": time.time()}
@@ -740,12 +777,13 @@ def create_app(
 
     @app.post(f"{API}/chat/simulated")
     def add_chat_user():
+        require_admin()
         data = body()
         try:
             name = validate_name(str(data.get("username", "")).strip(), "username")
         except ValueError as exc:
             raise ApiError(400, "invalid_username", str(exc)) from None
-        room = room_name(str(data.get("room", "general")))
+        room = existing_room(str(data.get("room", "general")))
         online = {member["username"].lower() for member in chat.members(room)}
         if name.lower() in online or name in chat_users.names():
             raise ApiError(409, "user_exists", f"'{name}' is already in the chat")
@@ -760,6 +798,7 @@ def create_app(
 
     @app.delete(f"{API}/chat/simulated/<name>")
     def remove_chat_user(name):
+        require_admin()
         if not chat_users.remove(name):
             raise ApiError(
                 404,
@@ -884,6 +923,91 @@ def create_app(
         publish(TRADING_EXCHANGE, cancel_key(order["symbol"]), request_message, persistent=True)
         return jsonify(order=order, status="cancelling"), 202
 
+    # ---- trading competition ----
+
+    def benchmark_price():
+        if not market.has_symbol(BENCHMARK):
+            return None
+        stats = market.stats(BENCHMARK)
+        return stats["reference"] if stats["reference"] is not None else stats["last"]
+
+    def standings() -> list[dict]:
+        return wallets.standings(value_price)
+
+    # closes the round, saves the result and tells everyone on round.ended
+    def finish_round() -> None:
+        with app.app_context():
+            result = competition.finish(standings(), benchmark_price())
+            if result is None:
+                return
+            if round_timer["timer"] is not None:
+                round_timer["timer"].cancel()
+                round_timer["timer"] = None
+            db.session.add(CompetitionRound(
+                id=result["id"], started_by=result["started_by"], started_at=result["started_at"],
+                ended_at=result["ended_at"], seconds=result["seconds"], result=json.dumps(result),
+            ))
+            db.session.commit()
+            try:
+                publishers[TRADING_EXCHANGE].publish("round.ended", result)
+            except MiddlewareError:
+                pass
+
+    @app.get(f"{API}/trading/competition")
+    def competition_status():
+        if wallet_name() is None:
+            return jsonify(enabled=False)
+        if competition.due():
+            finish_round()
+        return jsonify(enabled=True, me=g.user.username,
+                       **competition.status(standings(), benchmark_price()))
+
+    @app.post(f"{API}/trading/competition")
+    def start_competition():
+        require_admin()
+        starter = wallet_name()
+        if starter is None:
+            raise ApiError(400, "accounts_off", "a round needs accounts, and accounts are switched off")
+        if competition.due():
+            finish_round()
+        try:
+            seconds = int(body().get("seconds", DEFAULT_LENGTH))
+        except (TypeError, ValueError):
+            raise ApiError(400, "invalid_round", "seconds must be a number") from None
+        try:
+            started = competition.start(starter, seconds, benchmark_price())
+        except CompetitionError as exc:
+            raise ApiError(409 if exc.code == "round_running" else 400, exc.code, str(exc)) from None
+
+        # everyone starts level: waiting orders are withdrawn and every wallet goes back to the start
+        now = time.time()
+        try:
+            for owner, order in wallets.all_open_orders():
+                publish(TRADING_EXCHANGE, cancel_key(order["symbol"]), {
+                    "order_id": order["order_id"], "username": owner,
+                    "symbol": order["symbol"], "timestamp": now,
+                }, persistent=True)
+            publish(TRADING_EXCHANGE, "round.started", started)
+        except ApiError:
+            competition.abort()
+            raise
+        db.session.execute(update(User).values(funded_at=now))
+        db.session.commit()
+        wallets.reset()
+
+        timer = threading.Timer(seconds, finish_round)
+        timer.daemon = True
+        timer.start()
+        round_timer["timer"] = timer
+        return jsonify(enabled=True, me=starter, **competition.status(standings(), benchmark_price())), 201
+
+    @app.get(f"{API}/trading/competition/history")
+    def competition_history():
+        rows = db.session.execute(
+            select(CompetitionRound).order_by(CompetitionRound.id.desc()).limit(int_arg("limit", 10, 1, 50))
+        ).scalars()
+        return jsonify(rounds=[json.loads(row.result) for row in rows])
+
     @app.get(f"{API}/trading/portfolios")
     def portfolios():
         return jsonify(traders=market.portfolios())
@@ -894,6 +1018,7 @@ def create_app(
 
     @app.put(f"{API}/trading/simulation")
     def put_simulation():
+        require_admin()
         data = body()
         if not isinstance(data.get("running"), bool):
             raise ApiError(400, "invalid_simulation", "'running' must be true or false")
@@ -961,6 +1086,7 @@ def create_app(
 
     @app.post(f"{API}/tracing/people")
     def add_person():
+        require_admin()
         data = body()
         try:
             name = validate_person(data.get("person", ""))
@@ -980,6 +1106,7 @@ def create_app(
 
     @app.delete(f"{API}/tracing/people/<name>")
     def remove_person(name):
+        require_admin()
         if not people.remove(name):
             raise ApiError(
                 404,
@@ -1028,6 +1155,8 @@ def create_app(
         try:
             room = validate_name(room, "room")
         except ValueError:
+            return redirect("/#/chat")
+        if not chat.has_room(room):
             return redirect("/#/chat")
         record_ = room_record(room)
         if record_ and record_.private and g.get("user") and not is_member(room, g.user.username):
@@ -1091,6 +1220,7 @@ def create_app(
 
     @app.post(f"{API}/team")
     def add_team_member():
+        require_admin()
         member = TeamMember()
         for key, value in team_fields(body()).items():
             setattr(member, key, value)
@@ -1101,6 +1231,7 @@ def create_app(
 
     @app.put(f"{API}/team/<int:member_id>")
     def update_team_member(member_id):
+        require_admin()
         member = team_member(member_id)
         for key, value in team_fields(body()).items():
             setattr(member, key, value)
@@ -1109,6 +1240,7 @@ def create_app(
 
     @app.delete(f"{API}/team/<int:member_id>")
     def delete_team_member(member_id):
+        require_admin()
         db.session.delete(team_member(member_id))
         db.session.commit()
         return "", 204
@@ -1230,6 +1362,7 @@ def create_app(
 
     @app.delete(f"{API}/records")
     def clear_records():
+        require_admin()
         kind = request.args.get("kind")
         kinds = [kind] if kind else list(RECORD_KINDS)
         for each in kinds:
@@ -1252,6 +1385,8 @@ def create_app(
         return "", 204
 
     def shutdown():
+        if round_timer["timer"] is not None:
+            round_timer["timer"].cancel()
         market_sim.stop()
         people.stop_all()
         chat_users.stop_all()
@@ -1260,6 +1395,8 @@ def create_app(
             db.engine.dispose()
 
     app.config["shutdown"] = shutdown
+    app.config["finish_round"] = finish_round
+    app.config["competition"] = competition
     return app
 
 
